@@ -162,7 +162,8 @@ class TelegramBotService:
         status_msg_id = status_msg.get("result", {}).get("message_id") if status_msg else None
 
         try:
-            metadata = extract_video(target_url)
+            base_url = (os.getenv("PUBLIC_BASE_URL") or os.getenv("BACKEND_API_BASE_URL") or "https://api.meohd.io.vn").rstrip("/")
+            metadata = extract_video(target_url, base_url=base_url, stream_path="/v1/stream")
             platform = str(metadata.get("platform") or "video").upper()
             title = html.escape(str(metadata.get("title") or "Video"))
             author = html.escape(str(metadata.get("uploader") or metadata.get("author") or "Creator"))
@@ -199,35 +200,38 @@ class TelegramBotService:
                 if res and res.get("ok"):
                     sent = True
 
-            # Nếu send_video_url không được (Telegram không fetch được link CDN), stream và upload trực tiếp buffer
-            if not sent:
-                formats = metadata.get("formats") or []
-                selected_fmt = formats[0] if formats else {}
-                raw_stream_url = selected_fmt.get("url")
-                if raw_stream_url:
-                    headers = selected_fmt.get("http_headers") or {}
-                    status_code, stream_iter, stream_headers, upstream = open_stream_proxy(
-                        raw_stream_url,
-                        custom_headers=headers,
-                    )
-                    content_length = int(stream_headers.get("Content-Length", 0) or 0)
-
-                    # Telegram Bot API cho phép upload video lên tới 50MB
-                    if content_length and content_length <= 50 * 1024 * 1024:
-                        chunks = []
-                        for chunk in stream_iter:
-                            chunks.append(chunk)
-                        video_bytes = b"".join(chunks)
-                        res = self.send_video_file(
-                            chat_id,
-                            video_bytes=video_bytes,
-                            filename=f"{metadata.get('id', 'video')}.mp4",
-                            caption=caption,
-                            duration=duration,
-                            reply_to_message_id=message_id,
-                        )
-                        if res and res.get("ok"):
-                            sent = True
+            # Nếu send_video_url không được (Telegram không tự fetch CDN), stream qua proxy và upload file
+            if not sent and download_url:
+                try:
+                    from urllib.parse import parse_qs, urlparse
+                    token = (parse_qs(urlparse(download_url).query).get("t") or [None])[0]
+                    if token:
+                        upstream, status_code, stream_headers = open_stream_proxy(token)
+                        try:
+                            content_length = int(stream_headers.get("Content-Length", 0) or 0)
+                            # Telegram Bot API cho phép upload video lên tới 50MB
+                            if 0 < content_length <= 50 * 1024 * 1024:
+                                chunks = []
+                                while True:
+                                    chunk = upstream.read(65536)
+                                    if not chunk:
+                                        break
+                                    chunks.append(chunk)
+                                video_bytes = b"".join(chunks)
+                                res = self.send_video_file(
+                                    chat_id,
+                                    video_bytes=video_bytes,
+                                    filename=f"{metadata.get('video_id', 'video')}.mp4",
+                                    caption=caption,
+                                    duration=duration,
+                                    reply_to_message_id=message_id,
+                                )
+                                if res and res.get("ok"):
+                                    sent = True
+                        finally:
+                            upstream.close()
+                except Exception as stream_exc:
+                    logger.warning(f"Lỗi stream proxy upload cho Telegram: {stream_exc}")
 
             # Nếu file quá lớn hoặc không gửi được qua telegram, gửi thông tin kèm link tải tốc độ cao
             if not sent:

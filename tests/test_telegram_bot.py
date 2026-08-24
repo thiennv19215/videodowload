@@ -53,7 +53,7 @@ class TelegramBotTests(unittest.TestCase):
             "text": "https://vt.tiktok.com/ZSjR1y1vK/",
         }
         self.bot.handle_message(message)
-        mock_extract.assert_called_once_with("https://vt.tiktok.com/ZSjR1y1vK/")
+        self.assertEqual(mock_extract.call_args[0][0], "https://vt.tiktok.com/ZSjR1y1vK/")
         mock_send_video.assert_called_once()
 
 

@@ -593,15 +593,20 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
 
 def extract_video(
     url: str,
-    base_url: str,
+    base_url: Optional[str] = None,
     stream_path: str = "/api/stream",
 ) -> dict:
+    resolved_base_url = (
+        (base_url or os.getenv("PUBLIC_BASE_URL") or os.getenv("BACKEND_API_BASE_URL") or "https://api.meohd.io.vn")
+        .strip()
+        .rstrip("/")
+    )
     info = _extract_raw(url)
     if info.get("_type") in {"playlist", "multi_video"}:
         raise ExtractError("URL này là channel/playlist; hãy dùng /api/channel")
     if not stream_path.startswith("/"):
         raise ExtractError("Đường dẫn stream nội bộ không hợp lệ")
-    formats = _clean_formats(info, base_url.rstrip("/"), stream_path)
+    formats = _clean_formats(info, resolved_base_url, stream_path)
     primary = next(
         (item for item in formats if item["has_video"] and item["has_audio"]),
         next((item for item in formats if item["has_video"]), None),
