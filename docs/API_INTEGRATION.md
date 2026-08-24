@@ -17,13 +17,13 @@ URL media gốc của provider không xuất hiện trong response tích hợp.
 ## 2. Base URL và phiên bản
 
 ```text
-https://gendownload.com
+https://dowload.meohd.io.vn
 ```
 
 API dành cho đối tác sử dụng prefix `/api/v1`. Ví dụ:
 
 ```text
-https://gendownload.com/api/v1/download
+https://dowload.meohd.io.vn/api/v1/download
 ```
 
 Không nên phụ thuộc vào endpoint public không version như `/api/extract`; endpoint này chủ
@@ -105,16 +105,16 @@ X-API-Key: <API_KEY>
     "favorites": 30,
     "downloads": 5
   },
-  "download_url": "https://gendownload.com/api/stream?t=TOKEN",
-  "stream_url": "https://gendownload.com/api/stream?t=TOKEN",
+  "download_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
+  "stream_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
   "formats": [
     {
       "label": "720p",
       "type": "video",
       "ext": "mp4",
       "filesize": 975031,
-      "download_url": "https://gendownload.com/api/stream?t=TOKEN",
-      "stream_url": "https://gendownload.com/api/stream?t=TOKEN",
+      "download_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
+      "stream_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
       "format_id": "tikwm-hd",
       "height": 720,
       "has_video": true,
@@ -174,7 +174,7 @@ Giới hạn:
       "source_url": "https://www.tiktok.com/@creator/video/123",
       "video_id": "123",
       "title": "Video title",
-      "download_url": "https://gendownload.com/api/stream?t=TOKEN",
+      "download_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
       "formats": []
     }
   ],
@@ -260,7 +260,7 @@ GET /api/stream?t=TOKEN
 ```
 
 ```bash
-curl -L "https://gendownload.com/api/stream?t=TOKEN" --output video.mp4
+curl -L "https://dowload.meohd.io.vn/api/stream?t=TOKEN" --output video.mp4
 ```
 
 Các response header quan trọng:
@@ -278,7 +278,7 @@ Cache-Control: private, no-store
 ```bash
 curl -L \
   -H "Range: bytes=0-1048575" \
-  "https://gendownload.com/api/stream?t=TOKEN" \
+  "https://dowload.meohd.io.vn/api/stream?t=TOKEN" \
   --output first-megabyte.bin
 ```
 
@@ -327,7 +327,7 @@ Với lỗi validation `422`, `detail` là danh sách object.
 Chạy ở backend Node.js, không đặt API key trong browser:
 
 ```javascript
-const response = await fetch("https://gendownload.com/api/v1/download", {
+const response = await fetch("https://dowload.meohd.io.vn/api/v1/download", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
@@ -365,7 +365,7 @@ await new Promise((resolve, reject) => {
 import os
 import requests
 
-base_url = "https://gendownload.com"
+base_url = "https://dowload.meohd.io.vn"
 headers = {"X-API-Key": os.environ["GENDOWNLOAD_API_KEY"]}
 
 extract_response = requests.post(
@@ -410,6 +410,6 @@ Developer Tools. Hãy đặt backend/BFF của đối tác ở giữa.
 Swagger/OpenAPI:
 
 ```text
-https://gendownload.com/docs
-https://gendownload.com/openapi.json
+https://dowload.meohd.io.vn/docs
+https://dowload.meohd.io.vn/openapi.json
 ```

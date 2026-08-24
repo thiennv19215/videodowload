@@ -328,13 +328,13 @@ Production chạy `cloudflared` cùng Docker network với API. Cổng `8001` ch
 `127.0.0.1` trên VPS; người dùng truy cập qua domain HTTPS của Cloudflare.
 
 ```ini
-PUBLIC_BASE_URL=https://gendownload.com
+PUBLIC_BASE_URL=https://dowload.meohd.io.vn
 CLOUDFLARE_TUNNEL_TOKEN=<tunnel-token>
 ```
 
 Trong Cloudflare Dashboard, cấu hình Published application:
 
-- Public hostname: `gendownload.com`
+- Public hostname: `dowload.meohd.io.vn`
 - Service type: `HTTP`
 - Service URL: `video-downloader:8001`
 
