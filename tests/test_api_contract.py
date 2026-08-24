@@ -79,17 +79,17 @@ class ApiContractTests(unittest.TestCase):
             response = self.client.get("/v1/stream", params={"t": "missing-token"})
             self.assertEqual(response.status_code, 404)
 
-    def test_canonical_extract_video(self):
+    def test_canonical_download_video(self):
         with patch("main.extract_video", return_value=self.fake_result):
-            response = self.client.post("/v1/extract", json={"url": "https://www.tiktok.com/@creator/video/123"})
+            response = self.client.post("/v1/download", json={"url": "https://www.tiktok.com/@creator/video/123"})
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["title"], "Sample Video")
             self.assertEqual(response.json()["platform"], "tiktok")
 
-    def test_platform_specific_extract_success(self):
+    def test_platform_specific_download_success(self):
         with patch("main.extract_video", return_value=self.fake_result):
             response = self.client.post(
-                "/v1/tiktok/extract",
+                "/v1/tiktok/download",
                 json={"url": "https://www.tiktok.com/@creator/video/123"},
             )
             self.assertEqual(response.status_code, 200)
@@ -97,7 +97,7 @@ class ApiContractTests(unittest.TestCase):
 
     def test_platform_mismatch_returns_422(self):
         response = self.client.post(
-            "/v1/tiktok/extract",
+            "/v1/tiktok/download",
             json={"url": "https://www.facebook.com/reel/123456"},
         )
         self.assertEqual(response.status_code, 422)

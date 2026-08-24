@@ -139,19 +139,30 @@ def health():
 
 
 # ==============================================================================
-# 1. CANONICAL & AUTO-DETECT EXTRACT ENDPOINTS
+# 1. CANONICAL & AUTO-DETECT DOWNLOAD ENDPOINTS
 # ==============================================================================
 @app.post(
-    "/api/extract",
+    "/v1/download",
     response_model=ExtractResponse,
-    tags=["Extract"],
-    summary="Bóc tách video tự động nhận diện nền tảng",
+    tags=["Download"],
+    summary="Lấy link tải video tự động nhận diện nền tảng",
 )
 @app.post(
     "/v1/extract",
     response_model=ExtractResponse,
-    tags=["Extract"],
-    summary="Bóc tách video tự động nhận diện nền tảng (v1 contract)",
+    tags=["Download"],
+    summary="Alias bóc tách video tự động nhận diện nền tảng",
+)
+@app.post(
+    "/api/extract",
+    response_model=ExtractResponse,
+    tags=["Download"],
+    summary="Endpoint public phục vụ frontend web",
+)
+@app.post(
+    "/api/v1/download",
+    response_model=ExtractResponse,
+    include_in_schema=False,
 )
 @app.post(
     "/api/v1/extract",
@@ -172,16 +183,16 @@ PlatformType = Literal["tiktok", "facebook", "youtube", "douyin", "generic"]
 
 
 @app.post(
-    "/v1/{platform}/extract",
-    response_model=ExtractResponse,
-    tags=["Platform Specific"],
-    summary="Bóc tách video theo nền tảng cụ thể (có validation kiểm tra URL)",
-)
-@app.post(
     "/v1/{platform}/download",
     response_model=ExtractResponse,
     tags=["Platform Specific"],
-    summary="Alias lấy link tải/stream theo nền tảng cụ thể",
+    summary="Lấy link tải video theo nền tảng cụ thể (có validation URL)",
+)
+@app.post(
+    "/v1/{platform}/extract",
+    response_model=ExtractResponse,
+    tags=["Platform Specific"],
+    summary="Alias bóc tách metadata theo nền tảng cụ thể",
 )
 def extract_by_platform(
     platform: PlatformType,
