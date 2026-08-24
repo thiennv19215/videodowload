@@ -3,6 +3,7 @@ import logging
 import secrets
 import time
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -18,6 +19,7 @@ from core.lightweight_api import (
     TokenUseLimitError,
     DownloadTooLargeError,
     UpstreamStreamError,
+    extract_batch,
     extract_channel,
     extract_runtime_snapshot,
     extract_video,
@@ -26,8 +28,15 @@ from core.lightweight_api import (
     acquire_stream_slot,
     release_stream_slot,
 )
-from core.models import ChannelRequest, ExtractRequest, ExtractResponse
+from core.models import (
+    BatchDownloadRequest,
+    ChannelRequest,
+    ExtractRequest,
+    ExtractResponse,
+    PlatformExtractRequest,
+)
 from core.rate_limit import RateLimitUnavailableError, public_api_limiter, public_stream_limiter
+from core.security import detect_video_platform
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -41,8 +50,8 @@ safe_access_logger.propagate = False
 
 app = FastAPI(
     title="Video Downloader API",
-    description="API provider-based trả link stream backend, không worker hoặc FFmpeg.",
-    version="1.8.0",
+    description="API chuẩn hoá bóc tách & stream proxy video đa nền tảng (TikTok, Facebook, YouTube, Douyin, v.v.), không worker hoặc Redis.",
+    version="2.0.0",
 )
 
 cors_origins = [
@@ -52,7 +61,7 @@ cors_origins = [
 ]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins,
+    allow_origins=cors_origins or ["*"],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -84,14 +93,11 @@ async def safe_access_log(request: Request, call_next):
 
 @app.middleware("http")
 async def limit_public_extract_requests(request: Request, call_next):
-    limited_paths = {"/api/extract", "/api/channel", "/api/stream", "/api/v1/stream"}
-    if request.url.path in limited_paths:
+    path = request.url.path
+    if path.startswith(("/api/extract", "/v1/", "/api/v1/", "/api/channel", "/api/stream")):
         client_host = request.client.host if request.client else "unknown"
-        limiter = (
-            public_stream_limiter
-            if request.url.path in {"/api/stream", "/api/v1/stream"}
-            else public_api_limiter
-        )
+        is_stream_request = path in {"/api/stream", "/api/v1/stream", "/v1/stream"}
+        limiter = public_stream_limiter if is_stream_request else public_api_limiter
         try:
             allowed, remaining, retry_after = limiter.check(client_host)
         except RateLimitUnavailableError as exc:
@@ -121,7 +127,7 @@ def homepage():
     return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
 
 
-@app.get("/health")
+@app.get("/health", tags=["System"])
 def health():
     return {
         "ok": True,
@@ -132,7 +138,26 @@ def health():
     }
 
 
-@app.post("/api/extract", response_model=ExtractResponse)
+# ==============================================================================
+# 1. CANONICAL & AUTO-DETECT EXTRACT ENDPOINTS
+# ==============================================================================
+@app.post(
+    "/api/extract",
+    response_model=ExtractResponse,
+    tags=["Extract"],
+    summary="Bóc tách video tự động nhận diện nền tảng",
+)
+@app.post(
+    "/v1/extract",
+    response_model=ExtractResponse,
+    tags=["Extract"],
+    summary="Bóc tách video tự động nhận diện nền tảng (v1 contract)",
+)
+@app.post(
+    "/api/v1/extract",
+    response_model=ExtractResponse,
+    include_in_schema=False,
+)
 def extract_download_options(req: ExtractRequest, request: Request):
     try:
         return extract_video(req.url, _public_base_url(request))
@@ -140,8 +165,80 @@ def extract_download_options(req: ExtractRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+# ==============================================================================
+# 2. STANDARDIZED PLATFORM-SPECIFIC ENDPOINTS
+# ==============================================================================
+PlatformType = Literal["tiktok", "facebook", "youtube", "douyin", "generic"]
+
+
+@app.post(
+    "/v1/{platform}/extract",
+    response_model=ExtractResponse,
+    tags=["Platform Specific"],
+    summary="Bóc tách video theo nền tảng cụ thể (có validation kiểm tra URL)",
+)
+@app.post(
+    "/v1/{platform}/download",
+    response_model=ExtractResponse,
+    tags=["Platform Specific"],
+    summary="Alias lấy link tải/stream theo nền tảng cụ thể",
+)
+def extract_by_platform(
+    platform: PlatformType,
+    req: PlatformExtractRequest,
+    request: Request,
+):
+    detected = detect_video_platform(req.url)
+    if platform != "generic" and detected != platform:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "platform_mismatch",
+                "message": f"URL không khớp với platform '{platform}' đã chỉ định",
+                "requested_platform": platform,
+                "detected_platform": detected,
+            },
+        )
+    try:
+        return extract_video(req.url, _public_base_url(request))
+    except ExtractError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==============================================================================
+# 3. BATCH EXTRACT
+# ==============================================================================
+@app.post(
+    "/v1/batch",
+    tags=["Batch"],
+    summary="Bóc tách danh sách nhiều video đồng thời",
+)
+@app.post(
+    "/v1/batch-download",
+    tags=["Batch"],
+    summary="Alias bóc tách danh sách nhiều video (v1 contract)",
+)
+@app.post(
+    "/api/batch",
+    include_in_schema=False,
+)
+def extract_batch_videos(req: BatchDownloadRequest, request: Request):
+    try:
+        return extract_batch(
+            req.urls,
+            max_workers=req.max_workers,
+            base_url=_public_base_url(request),
+        )
+    except ExtractError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ==============================================================================
+# 4. STREAM & CHANNEL
+# ==============================================================================
 @app.get("/api/stream", deprecated=True)
-@app.get("/api/v1/stream")
+@app.get("/api/v1/stream", tags=["Streaming"], summary="Stream hoặc tải video trực tiếp qua proxy")
+@app.get("/v1/stream", tags=["Streaming"], summary="Alias stream tải video (v1 contract)")
 def stream_resolved_format(
     t: str,
     range_header: str | None = Header(None, alias="Range"),
@@ -175,7 +272,8 @@ def stream_resolved_format(
     )
 
 
-@app.post("/api/channel")
+@app.post("/api/channel", tags=["Channel"], summary="Lấy danh sách video từ Profile/Channel")
+@app.post("/v1/channel", tags=["Channel"], summary="Alias lấy danh sách video từ Profile/Channel")
 def list_channel_items(req: ChannelRequest):
     try:
         return extract_channel(req.url, req.limit)
