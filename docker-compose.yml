@@ -28,16 +28,10 @@ services:
       - .env
     environment:
       - PORT=8001
-      - DOWNLOAD_DIR=/app/downloads
-      - REDIS_URL=redis://redis:6379/0
-      - TOKEN_STORE_REDIS_REQUIRED=true
-      - RATE_LIMIT_BACKEND=redis
-      - RATE_LIMIT_REDIS_REQUIRED=true
-    volumes:
-      - ./downloads:/app/downloads
-    depends_on:
-      redis:
-        condition: service_healthy
+      - REDIS_URL=
+      - RATE_LIMIT_BACKEND=memory
+      - RATE_LIMIT_REDIS_REQUIRED=false
+      - TOKEN_STORE_REDIS_REQUIRED=false
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
       interval: 30s
@@ -67,43 +61,3 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    init: true
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    # Redis entrypoint cần tự sửa quyền AOF volume rồi hạ UID; không drop Linux
-    # capabilities ở service này. Redis vẫn bị cô lập trong Docker network.
-    tmpfs:
-      - /tmp:size=32m,mode=1777
-    mem_limit: 256m
-    cpus: 0.5
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    command:
-      - redis-server
-      - --appendonly
-      - "yes"
-      - --appendfsync
-      - everysec
-      - --maxmemory-policy
-      - noeviction
-      - --maxmemory
-      - 192mb
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-
-volumes:
-  redis-data:
-
