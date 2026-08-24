@@ -22,7 +22,7 @@ def download_video_job(
         **extract_video(
             url,
             public_base_url.rstrip("/"),
-            stream_path="/api/v1/stream",
+            stream_path="/api/partner/v1/stream",
         ),
     }
     _set_job_stage("completed")

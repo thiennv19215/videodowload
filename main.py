@@ -77,7 +77,7 @@ safe_access_logger.propagate = False
 app = FastAPI(
     title="Centralized Video Downloader API",
     description="Dịch vụ extract video đa nền tảng, trả link stream của backend và không lưu media.",
-    version="1.6.1",
+    version="1.7.0",
 )
 
 configured_cors_origins = [
@@ -121,12 +121,19 @@ async def safe_access_log(request: Request, call_next):
 
 @app.middleware("http")
 async def limit_public_extract_requests(request: Request, call_next):
-    limited_paths = {"/api/extract", "/api/channel", "/api/stream", "/api/v1/stream"}
+    limited_paths = {
+        "/api/extract",
+        "/api/channel",
+        "/api/stream",
+        "/api/v1/stream",
+        "/api/partner/v1/stream",
+    }
     if request.url.path in limited_paths:
         client_host = request.client.host if request.client else "unknown"
         limiter = (
             public_stream_limiter
-            if request.url.path in {"/api/stream", "/api/v1/stream"}
+            if request.url.path
+            in {"/api/stream", "/api/v1/stream", "/api/partner/v1/stream"}
             else public_api_limiter
         )
         try:
@@ -230,8 +237,9 @@ def extract_download_options(req: ExtractRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/stream", deprecated=True, tags=["Compatibility"])
-@app.get("/api/v1/stream", tags=["Partner API"])
+@app.get("/api/stream", tags=["Frontend API"])
+@app.get("/api/v1/stream", deprecated=True, tags=["Compatibility"])
+@app.get("/api/partner/v1/stream", tags=["Partner API"])
 def stream_resolved_format(
     t: str,
     range_header: str | None = Header(None, alias="Range"),
@@ -298,7 +306,7 @@ def _extract_partner_video(url: str, platform: str, request: Request) -> dict:
             **extract_video(
                 url,
                 _public_base_url(request),
-                stream_path="/api/v1/stream",
+                stream_path="/api/partner/v1/stream",
             ),
         }
     except ExtractError as exc:
@@ -307,9 +315,16 @@ def _extract_partner_video(url: str, platform: str, request: Request) -> dict:
 
 @app.post(
     "/api/v1/extract",
+    deprecated=True,
+    response_model=DownloadResponse,
+    tags=["Compatibility"],
+    summary="Alias cũ của Partner Extract API",
+)
+@app.post(
+    "/api/partner/v1/extract",
     response_model=DownloadResponse,
     tags=["Partner API"],
-    summary="Extract video theo nền tảng",
+    summary="Backend đối tác extract video",
 )
 def extract_partner_video(
     req: PlatformExtractRequest,
@@ -322,6 +337,13 @@ def extract_partner_video(
 
 @app.post(
     "/api/v1/{platform}/download",
+    deprecated=True,
+    response_model=DownloadResponse,
+    tags=["Compatibility"],
+    summary="Alias cũ tải theo nền tảng",
+)
+@app.post(
+    "/api/partner/v1/{platform}/download",
     response_model=DownloadResponse,
     tags=["Partner API"],
     summary="Lấy link tải theo nền tảng",
@@ -388,9 +410,18 @@ def download_single_video(
 
 @app.post(
     "/api/v1/jobs",
+    deprecated=True,
     status_code=202,
     response_model=JobStatusResponse,
     response_model_exclude_none=True,
+    tags=["Compatibility"],
+)
+@app.post(
+    "/api/partner/v1/jobs",
+    status_code=202,
+    response_model=JobStatusResponse,
+    response_model_exclude_none=True,
+    tags=["Partner API"],
 )
 def create_download_job(
     req: DownloadJobRequest,
@@ -403,7 +434,7 @@ def create_download_job(
             public_base_url=os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/"),
         )
         response = serialize_job(job)
-        response["status_url"] = f"/api/v1/jobs/{job.id}"
+        response["status_url"] = f"/api/partner/v1/jobs/{job.id}"
         return response
     except QueueCapacityError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
@@ -413,8 +444,16 @@ def create_download_job(
 
 @app.get(
     "/api/v1/jobs/{job_id}",
+    deprecated=True,
     response_model=JobStatusResponse,
     response_model_exclude_none=True,
+    tags=["Compatibility"],
+)
+@app.get(
+    "/api/partner/v1/jobs/{job_id}",
+    response_model=JobStatusResponse,
+    response_model_exclude_none=True,
+    tags=["Partner API"],
 )
 def get_download_job_status(
     job_id: str,
@@ -431,8 +470,16 @@ def get_download_job_status(
 
 @app.delete(
     "/api/v1/jobs/{job_id}",
+    deprecated=True,
     response_model=JobStatusResponse,
     response_model_exclude_none=True,
+    tags=["Compatibility"],
+)
+@app.delete(
+    "/api/partner/v1/jobs/{job_id}",
+    response_model=JobStatusResponse,
+    response_model_exclude_none=True,
+    tags=["Partner API"],
 )
 def cancel_download_job_endpoint(
     job_id: str,
@@ -449,7 +496,8 @@ def cancel_download_job_endpoint(
     return serialize_job(job)
 
 
-@app.post("/api/v1/channel/videos")
+@app.post("/api/v1/channel/videos", deprecated=True, tags=["Compatibility"])
+@app.post("/api/partner/v1/channel/videos", tags=["Partner API"])
 def get_channel_latest_videos(
     req: ChannelVideosRequest,
     _: ApiPrincipal = Depends(require_api_key),
@@ -480,7 +528,17 @@ def get_channel_latest_videos(
     }
 
 
-@app.post("/api/v1/batch-download", response_model=BatchDownloadResponse)
+@app.post(
+    "/api/v1/batch-download",
+    response_model=BatchDownloadResponse,
+    deprecated=True,
+    tags=["Compatibility"],
+)
+@app.post(
+    "/api/partner/v1/batch-download",
+    response_model=BatchDownloadResponse,
+    tags=["Partner API"],
+)
 def download_batch_videos(
     req: BatchDownloadRequest,
     request: Request,
@@ -503,7 +561,7 @@ def download_batch_videos(
         urls=req.urls,
         max_workers=req.max_workers,
         base_url=_public_base_url(request),
-        stream_path="/api/v1/stream",
+        stream_path="/api/partner/v1/stream",
     )
 
 

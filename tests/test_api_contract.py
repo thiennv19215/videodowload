@@ -28,7 +28,7 @@ class ApiContractTests(unittest.TestCase):
 
         lite_paths = lite_main.app.openapi()["paths"]
         self.assertIn("post", lite_paths["/api/extract"])
-        self.assertNotIn("/api/v1/jobs", lite_paths)
+        self.assertNotIn("/api/partner/v1/jobs", lite_paths)
         self.assertNotIn("/api/zip", lite_paths)
 
     def test_public_download_models_do_not_expose_filesystem_paths(self):
@@ -89,15 +89,20 @@ class ApiContractTests(unittest.TestCase):
             [{"ApiKeyAuth": []}, {"BearerAuth": []}],
         )
         self.assertEqual(
-            schema["paths"]["/api/v1/{platform}/download"]["post"]["security"],
+            schema["paths"]["/api/partner/v1/{platform}/download"]["post"]["security"],
             [{"ApiKeyAuth": []}, {"BearerAuth": []}],
         )
+        self.assertEqual(
+            schema["paths"]["/api/partner/v1/extract"]["post"]["security"],
+            [{"ApiKeyAuth": []}, {"BearerAuth": []}],
+        )
+        self.assertTrue(schema["paths"]["/api/v1/extract"]["post"]["deprecated"])
 
     def test_platform_download_route_rejects_mismatched_url(self):
         client = TestClient(main.app)
         with patch.dict(os.environ, {"API_KEY": "partner-secret"}, clear=False):
             response = client.post(
-                "/api/v1/tiktok/download",
+                "/api/partner/v1/tiktok/download",
                 headers={"X-API-Key": "partner-secret"},
                 json={"url": "https://www.facebook.com/share/v/example/"},
             )
@@ -127,8 +132,8 @@ class ApiContractTests(unittest.TestCase):
             "author": "",
             "views": None,
             "engagement": {},
-            "download_url": "https://api.example/api/v1/stream?t=token",
-            "stream_url": "https://api.example/api/v1/stream?t=token",
+            "download_url": "https://api.example/api/partner/v1/stream?t=token",
+            "stream_url": "https://api.example/api/partner/v1/stream?t=token",
             "formats": [],
         }
         with patch.dict(
@@ -139,7 +144,7 @@ class ApiContractTests(unittest.TestCase):
             main, "extract_video", return_value=extracted
         ) as extract_mock:
             response = client.post(
-                "/api/v1/extract",
+                "/api/partner/v1/extract",
                 headers={"X-API-Key": "partner-secret"},
                 json={"url": "https://www.facebook.com/share/v/example/"},
             )
@@ -148,7 +153,10 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(payload["platform"], "facebook")
         self.assertEqual(payload["request_id"], response.headers["X-Request-ID"])
         self.assertEqual(payload["expires_in"], 900)
-        self.assertEqual(extract_mock.call_args.kwargs["stream_path"], "/api/v1/stream")
+        self.assertEqual(
+            extract_mock.call_args.kwargs["stream_path"],
+            "/api/partner/v1/stream",
+        )
 
     def test_invalid_stream_requests_release_concurrency_slot(self):
         client = TestClient(main.app)

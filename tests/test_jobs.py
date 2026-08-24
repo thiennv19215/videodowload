@@ -79,7 +79,7 @@ class JobTests(unittest.TestCase):
             result = main.create_download_job(request, None)
 
         self.assertEqual(result["status"], "queued")
-        self.assertEqual(result["status_url"], "/api/v1/jobs/download-123")
+        self.assertEqual(result["status_url"], "/api/partner/v1/jobs/download-123")
 
     def test_cancel_missing_job_returns_none(self):
         connection = Mock()

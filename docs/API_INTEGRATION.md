@@ -20,10 +20,10 @@ URL media gốc của provider không xuất hiện trong response tích hợp.
 https://dowload.meohd.io.vn
 ```
 
-API dành cho đối tác sử dụng prefix `/api/v1`. Ví dụ:
+API dành cho backend đối tác sử dụng prefix `/api/partner/v1`. Ví dụ:
 
 ```text
-https://dowload.meohd.io.vn/api/v1/extract
+https://dowload.meohd.io.vn/api/partner/v1/extract
 ```
 
 Không nên phụ thuộc vào endpoint public không version như `/api/extract`; endpoint này chủ
@@ -31,8 +31,8 @@ yếu phục vụ frontend GenDownload.
 
 ## 3. Xác thực
 
-Các endpoint extract/job/batch dưới `/api/v1/*` yêu cầu API key riêng cho từng đối tác.
-Riêng `GET /api/v1/stream?t=...` dùng token tải ngắn hạn nằm trong URL response và không
+Các endpoint extract/job/batch dưới `/api/partner/v1/*` yêu cầu API key riêng cho từng đối tác.
+Riêng `GET /api/partner/v1/stream?t=...` dùng token tải ngắn hạn nằm trong URL response và không
 yêu cầu gửi lại API key. Sử dụng một trong hai header sau khi gọi endpoint extract:
 
 ```http
@@ -55,7 +55,7 @@ cùng header `Retry-After`.
 ### Request
 
 ```http
-POST /api/v1/extract
+POST /api/partner/v1/extract
 Content-Type: application/json
 X-API-Key: <API_KEY>
 ```
@@ -114,16 +114,16 @@ từ hostname. Nếu truyền hint sai, API trả `422 platform_mismatch`.
     "favorites": 30,
     "downloads": 5
   },
-  "download_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
-  "stream_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
+  "download_url": "https://dowload.meohd.io.vn/api/partner/v1/stream?t=TOKEN",
+  "stream_url": "https://dowload.meohd.io.vn/api/partner/v1/stream?t=TOKEN",
   "formats": [
     {
       "label": "720p",
       "type": "video",
       "ext": "mp4",
       "filesize": 975031,
-      "download_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
-      "stream_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
+      "download_url": "https://dowload.meohd.io.vn/api/partner/v1/stream?t=TOKEN",
+      "stream_url": "https://dowload.meohd.io.vn/api/partner/v1/stream?t=TOKEN",
       "format_id": "tikwm-hd",
       "height": 720,
       "has_video": true,
@@ -140,16 +140,16 @@ Các alias tiện dụng theo nền tảng:
 
 | Platform | Endpoint |
 |---|---|
-| TikTok | `POST /api/v1/tiktok/download` |
-| Facebook | `POST /api/v1/facebook/download` |
-| YouTube | `POST /api/v1/youtube/download` |
-| Douyin | `POST /api/v1/douyin/download` |
-| Nền tảng khác | `POST /api/v1/generic/download` |
+| TikTok | `POST /api/partner/v1/tiktok/download` |
+| Facebook | `POST /api/partner/v1/facebook/download` |
+| YouTube | `POST /api/partner/v1/youtube/download` |
+| Douyin | `POST /api/partner/v1/douyin/download` |
+| Nền tảng khác | `POST /api/partner/v1/generic/download` |
 
 Nếu platform trên path không khớp hostname URL, API trả `422` với
-`detail.code=platform_mismatch`. Contract chính vẫn là `POST /api/v1/extract` để đối tác
-không cần đổi endpoint khi bổ sung nền tảng mới. Endpoint cũ `POST /api/v1/download`
-được giữ để tương thích.
+`detail.code=platform_mismatch`. Contract chính vẫn là `POST /api/partner/v1/extract` để
+đối tác không cần đổi endpoint khi bổ sung nền tảng mới. Các route `/api/v1/*` cũ được
+giữ deprecated trong giai đoạn chuyển đổi.
 
 ### Chọn format
 
@@ -163,7 +163,7 @@ không cần đổi endpoint khi bổ sung nền tảng mới. Endpoint cũ `POS
 ### Request
 
 ```http
-POST /api/v1/batch-download
+POST /api/partner/v1/batch-download
 Content-Type: application/json
 X-API-Key: <API_KEY>
 ```
@@ -198,7 +198,7 @@ Giới hạn:
       "source_url": "https://www.tiktok.com/@creator/video/123",
       "video_id": "123",
       "title": "Video title",
-      "download_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
+      "download_url": "https://dowload.meohd.io.vn/api/partner/v1/stream?t=TOKEN",
       "formats": []
     }
   ],
@@ -223,7 +223,7 @@ Dùng job API khi không muốn giữ HTTP request trong lúc extract.
 ### Tạo job
 
 ```http
-POST /api/v1/jobs
+POST /api/partner/v1/jobs
 Content-Type: application/json
 X-API-Key: <API_KEY>
 ```
@@ -243,7 +243,7 @@ Response HTTP `202`:
   "status": "queued",
   "platform": "tiktok",
   "stage": "queued",
-  "status_url": "/api/v1/jobs/job-id"
+  "status_url": "/api/partner/v1/jobs/job-id"
 }
 ```
 
@@ -252,7 +252,7 @@ Response HTTP `202`:
 ### Lấy trạng thái
 
 ```http
-GET /api/v1/jobs/{job_id}
+GET /api/partner/v1/jobs/{job_id}
 X-API-Key: <API_KEY>
 ```
 
@@ -269,7 +269,7 @@ Poll khuyến nghị: 2 giây trong 30 giây đầu, sau đó tăng lên 5 giây
 ### Hủy job
 
 ```http
-DELETE /api/v1/jobs/{job_id}
+DELETE /api/partner/v1/jobs/{job_id}
 X-API-Key: <API_KEY>
 ```
 
@@ -280,11 +280,11 @@ Job đang chạy có thể không hủy được và API sẽ trả `409`.
 `download_url` là bearer URL ngắn hạn. Request tải không cần gửi lại API key:
 
 ```http
-GET /api/v1/stream?t=TOKEN
+GET /api/partner/v1/stream?t=TOKEN
 ```
 
 ```bash
-curl -L "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN" --output video.mp4
+curl -L "https://dowload.meohd.io.vn/api/partner/v1/stream?t=TOKEN" --output video.mp4
 ```
 
 Các response header quan trọng:
@@ -302,7 +302,7 @@ Cache-Control: private, no-store
 ```bash
 curl -L \
   -H "Range: bytes=0-1048575" \
-  "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN" \
+  "https://dowload.meohd.io.vn/api/partner/v1/stream?t=TOKEN" \
   --output first-megabyte.bin
 ```
 
@@ -352,7 +352,7 @@ Với lỗi validation Pydantic `422`, `detail` là danh sách object. Với pla
 Chạy ở backend Node.js, không đặt API key trong browser:
 
 ```javascript
-const response = await fetch("https://dowload.meohd.io.vn/api/v1/extract", {
+const response = await fetch("https://dowload.meohd.io.vn/api/partner/v1/extract", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
@@ -394,7 +394,7 @@ base_url = "https://dowload.meohd.io.vn"
 headers = {"X-API-Key": os.environ["GENDOWNLOAD_API_KEY"]}
 
 extract_response = requests.post(
-    f"{base_url}/api/v1/extract",
+    f"{base_url}/api/partner/v1/extract",
     headers=headers,
     json={"url": "https://www.tiktok.com/@creator/video/123", "platform": "tiktok"},
     timeout=60,
@@ -421,7 +421,7 @@ Developer Tools. Hãy đặt backend/BFF của đối tác ở giữa.
 
 ## 12. Checklist production
 
-- Dùng endpoint `/api/v1/*`, không phụ thuộc endpoint frontend public.
+- Dùng endpoint `/api/partner/v1/*`, không phụ thuộc endpoint frontend public.
 - Lưu API key trong secret manager hoặc environment variable.
 - Đặt timeout extract tối thiểu 60 giây.
 - Dùng `source_url` để ánh xạ response batch.

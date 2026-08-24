@@ -42,7 +42,7 @@ safe_access_logger.propagate = False
 app = FastAPI(
     title="Video Downloader Lite API",
     description="API provider-based trả link stream backend, không worker hoặc FFmpeg.",
-    version="1.6.1",
+    version="1.7.0",
 )
 
 cors_origins = [
