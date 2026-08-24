@@ -33,6 +33,7 @@ class TikTokDownloader(BaseDownloader):
         return (
             any(host in raw for host in ["tiktok.com", "vt.tiktok", "vm.tiktok", "t.tiktok"])
             or (raw.isdigit() and len(raw) >= 15)
+            or raw.startswith("@")
         )
 
     def resolve_canonical_url(self, url: str) -> Tuple[str, str]:
