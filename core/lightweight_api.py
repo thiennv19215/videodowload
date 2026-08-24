@@ -43,7 +43,7 @@ from core.security import (
 
 logger = logging.getLogger(__name__)
 _batch_executor = ThreadPoolExecutor(
-    max_workers=max(1, int(os.getenv("MAX_GLOBAL_BATCH_WORKERS", "10"))),
+    max_workers=max(1, int(os.getenv("MAX_GLOBAL_BATCH_WORKERS", "20"))),
     thread_name_prefix="batch-extract",
 )
 
@@ -74,7 +74,7 @@ class ExtractCoordinator:
         self._inflight: dict[str, Future] = {}
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(
-            max(1, int(os.getenv("MAX_CONCURRENT_EXTRACTS", "4")))
+            max(1, int(os.getenv("MAX_CONCURRENT_EXTRACTS", "20")))
         )
 
     def _purge_locked(self, now: float) -> None:
@@ -303,13 +303,13 @@ class ExpiringTokenStore:
 token_store = ExpiringTokenStore()
 extract_coordinator = ExtractCoordinator()
 _stream_slots = threading.BoundedSemaphore(
-    max(1, int(os.getenv("MAX_CONCURRENT_STREAMS", "8")))
+    max(1, int(os.getenv("MAX_CONCURRENT_STREAMS", "30")))
 )
 
 
 def acquire_stream_slot() -> bool:
     return _stream_slots.acquire(
-        timeout=max(0.0, float(os.getenv("STREAM_QUEUE_WAIT_SECONDS", "2")))
+        timeout=max(0.0, float(os.getenv("STREAM_QUEUE_WAIT_SECONDS", "15")))
     )
 
 

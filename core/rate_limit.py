@@ -109,12 +109,12 @@ class DistributedFixedWindowRateLimiter:
 
 public_api_limiter = DistributedFixedWindowRateLimiter(
     "PUBLIC_RATE_LIMIT_PER_MINUTE",
-    60,
+    120,
     "public-api",
 )
 public_stream_limiter = DistributedFixedWindowRateLimiter(
     "PUBLIC_STREAM_RATE_LIMIT_PER_MINUTE",
-    30,
+    120,
     "public-stream",
 )
 backend_api_limiter = DistributedFixedWindowRateLimiter(
