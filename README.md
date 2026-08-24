@@ -1,6 +1,6 @@
 # 🚀 Centralized Video Downloader Service (Dịch vụ Tải Video Trung Tâm)
 
-Dịch vụ độc lập chuyên tải video sạch logo (No-watermark) từ **TikTok, Douyin, Facebook Reels/Watch, YouTube Shorts, v.v.** Cung cấp REST API chuẩn để tất cả các dự án khác (Bot Telegram, Tool Reup, Web App, Worker) có thể gọi dùng chung dễ dàng.
+Dịch vụ độc lập chuyên tải video sạch logo (No-watermark) từ **TikTok, Douyin, Facebook Reels/Watch, YouTube Shorts, v.v.** Cung cấp REST API chuẩn để tất cả các dự án khác (Bot Telegram, Tool Reup, Web App, Worker) có thể gọi dùng chung dễ dàng và tích hợp cơ chế **tự động xoay IP khi bị chặn (Rate Limit / 403 / Cloudflare)**.
 
 ---
 
@@ -8,127 +8,145 @@ Dịch vụ độc lập chuyên tải video sạch logo (No-watermark) từ **T
 
 1. **Kiến trúc Modular / Strategy Pattern:**
    * Mỗi nền tảng nằm trong thư mục `platforms/` (`tiktok.py`, `douyin.py`, `facebook.py`, `generic.py`).
-   * Thêm nền tảng mới (Douyin, Kuaishou, Instagram...) chỉ cần tạo 1 file kế thừa `BaseDownloader` mà **không ảnh hưởng đến code cũ**.
+   * Thêm nền tảng mới chỉ cần tạo file kế thừa `BaseDownloader`.
 2. **Đa tầng dự phòng (Multi-fallback):**
-   * **TikTok:** SSSTik (Ưu tiên TikTok Shop/Affiliate) $\rightarrow$ TikWM API $\rightarrow$ yt-dlp $\rightarrow$ Xoay IP AWS.
+   * **TikTok:** SSSTik $\rightarrow$ TikWM API $\rightarrow$ yt-dlp $\rightarrow$ Tự động xoay IP VPS.
    * **Douyin:** TikWM unwatermarked $\rightarrow$ yt-dlp.
-   * **Facebook:** Cào trực tiếp stream HD/SD $\rightarrow$ yt-dlp (+ hỗ trợ cookies).
-3. **Quét kênh (Channel Extractor):** Lấy danh sách video mới nhất từ profile kênh tác giả.
-4. **Tải hàng loạt đa luồng (Batch Download):** Xử lý song song với `ThreadPoolExecutor`.
-5. **Bảo mật & Ổn định:** Chống tấn công SSRF, tự ngắt tiến trình con khi timeout, chống tràn bộ nhớ.
+   * **Facebook:** Cào stream HD/SD $\rightarrow$ yt-dlp.
+3. **Cơ Chế Xoay IP Đa Dạng (IP Rotator):**
+   * **AWS EC2 Elastic IP:** Tự động cấp phát IP mới, gán vào VPS và giải phóng IP cũ trong 2 giây.
+   * **Rotating Proxy Webhook:** Hỗ trợ gọi URL webhook để đổi IP proxy 4G/dân cư.
+4. **Quét kênh (Channel Extractor) & Tải hàng loạt đa luồng (Batch Download)**.
+5. **Sẵn sàng triển khai VPS:** Đi kèm `Dockerfile`, `docker-compose.yml`, `deploy.sh` và `video-downloader.service`.
 
 ---
 
-## 🛠️ Cài Đặt & Khởi Chạy
+## 🚀 HƯỚNG DẪN ĐẨY LÊN VPS & TRIỂN KHAI
 
-### 1. Cài đặt thư viện:
+### Bước 1: Đẩy mã nguồn lên VPS
+
+**Cách A (Dùng Git - Khuyên Dùng):**
 ```bash
-pip install -r requirements.txt
+# Trên VPS:
+cd /var/www || cd ~
+git clone <URL_REPO_CUA_BAN> video_downloader_service
+cd video_downloader_service
 ```
 
-### 2. Khởi chạy Server (Port 8001):
-* **Trên Windows:** Nhấp đúp vào file `run.bat` hoặc chạy:
+**Cách B (Dùng SCP từ máy tính):**
 ```bash
-python main.py
+# Chạy từ máy tính cá nhân của bạn:
+scp -r c:\Users\nguye\Desktop\video_downloader_service root@<IP_VPS>:/var/www/video_downloader_service
 ```
-* API Docs tự động (Swagger UI): **`http://localhost:8001/docs`**
 
 ---
 
-## 📡 Tài Liệu REST API
+### Bước 2: Cấu hình biến môi trường (`.env`)
 
-### 1. Tải 1 Video Đơn Lẻ (`POST /api/v1/download`)
-* **Request Body:**
+Tạo file `.env` từ file mẫu:
+```bash
+cp .env.example .env
+nano .env
+```
+
+Nội dung cấu hình quan trọng:
+```ini
+PORT=8001
+DOWNLOAD_DIR=./downloads
+
+# Cấu hình xoay Elastic IP nếu dùng AWS EC2:
+AWS_REGION=ap-southeast-1
+AWS_INSTANCE_ID=i-078f9fb37bcb05f75
+
+# Nếu VPS đã gắn IAM Role (khuyên dùng), để trống 2 dòng dưới:
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+
+# (Tùy chọn) Webhook đổi IP Proxy nếu không dùng AWS:
+# PROXY_ROTATION_URL=http://proxy-provider.com/rotate?key=abc
+```
+
+---
+
+### Bước 3: Triển khai One-Click (`deploy.sh`)
+
+Chỉ cần cấp quyền và chạy script tự động:
+```bash
+chmod +x deploy.sh
+./deploy.sh
+```
+Script sẽ tự động:
+- Cài đặt `ffmpeg`, `curl`, `python3`, `pip`.
+- Khởi chạy dưới dạng **Docker Container** (nếu VPS có Docker) hoặc tạo **Systemd Service** tự khởi động cùng VPS.
+
+Hoặc tự chạy thủ công bằng **Docker Compose**:
+```bash
+docker-compose up -d --build
+```
+
+---
+
+## 🔄 CẤU HÌNH XOAY IP TRÊN VPS AWS EC2
+
+Để VPS EC2 có thể tự động đổi Elastic IP khi bị TikTok/Cloudflare chặn, bạn thực hiện 1 trong 2 cách sau:
+
+### Cách 1: Gán IAM Role cho EC2 (Bảo Mật & Khuyên Dùng Nhất)
+1. Vào **AWS Console** $\rightarrow$ **IAM** $\rightarrow$ **Roles** $\rightarrow$ **Create Role**.
+2. Chọn **AWS service** $\rightarrow$ **EC2**.
+3. Tạo policy với quyền sau và gán vào Role:
 ```json
 {
-  "url": "https://vt.tiktok.com/ZSVf9cXvW/",
-  "custom_filename": "video_test.mp4"
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Action": [
+                "ec2:AllocateAddress",
+                "ec2:AssociateAddress",
+                "ec2:DisassociateAddress",
+                "ec2:ReleaseAddress",
+                "ec2:DescribeAddresses",
+                "ec2:DescribeInstances"
+            ],
+            "Resource": "*"
+        }
+    ]
 }
 ```
-* **Response:**
+4. Vào **EC2 Dashboard** $\rightarrow$ Click chuột phải vào VPS Instance $\rightarrow$ **Security** $\rightarrow$ **Modify IAM role** $\rightarrow$ Chọn Role vừa tạo.
+*(Khi dùng cách này, không cần điền Access Key/Secret Key vào file `.env`)*.
+
+### Cách 2: Điền Access Key & Secret Key vào `.env`
+Điền trực tiếp `AWS_ACCESS_KEY_ID` và `AWS_SECRET_ACCESS_KEY` của tài khoản IAM có quyền EC2 vào file `.env`.
+
+---
+
+## 📡 API Quản Lý & Tải Video
+
+| Endpoint | Method | Chức năng |
+| :--- | :--- | :--- |
+| `/health` | `GET` | Kiểm tra trạng thái server & Public IP hiện tại |
+| `/api/v1/ip-status` | `GET` | Xem chi tiết IP hiện tại và cấu hình xoay IP |
+| `/api/v1/rotate-ip` | `POST` | Kích hoạt đổi Public IP ngay lập tức |
+| `/api/v1/download` | `POST` | Tải 1 video đơn lẻ (No-watermark) |
+| `/api/v1/channel/videos` | `POST` | Cào danh sách video từ kênh Profile |
+| `/api/v1/batch-download` | `POST` | Tải hàng loạt đa luồng |
+| `/docs` | `GET` | Swagger UI tương tác trực tiếp |
+
+---
+
+### Test xoay IP thủ công qua cURL:
+```bash
+curl -X POST "http://localhost:8001/api/v1/rotate-ip?force=true"
+```
+Response:
 ```json
 {
   "success": true,
-  "platform": "tiktok",
-  "video_id": "7345678901234567890",
-  "file_path": "C:\\path\\to\\downloads\\video_test.mp4",
-  "download_url": "/files/video_test.mp4",
-  "title": "Tên video gốc...",
-  "author": "Thu Review",
-  "author_username": "thureview99",
-  "engine": "ssstik"
+  "old_ip": "54.255.80.16",
+  "new_ip": "13.212.110.45",
+  "new_allocation_id": "eipalloc-0abcd1234ef",
+  "rotation_applied": true
 }
 ```
 
----
-
-### 2. Lấy Danh Sách Video Mới Từ Kênh (`POST /api/v1/channel/videos`)
-* **Request Body:**
-```json
-{
-  "username_or_url": "@thureview99",
-  "limit": 10
-}
-```
-* **Response:**
-```json
-{
-  "success": true,
-  "username_or_url": "@thureview99",
-  "count": 10,
-  "video_urls": [
-    "https://www.tiktok.com/@thureview99/video/7345678901234567890",
-    "https://www.tiktok.com/@thureview99/video/7345678901234567891"
-  ]
-}
-```
-
----
-
-### 3. Tải Hàng Loạt Đa Luồng (`POST /api/v1/batch-download`)
-* **Request Body:**
-```json
-{
-  "urls": [
-    "https://vt.tiktok.com/link1",
-    "https://www.facebook.com/reel/123456",
-    "https://v.douyin.com/abcxyz"
-  ],
-  "max_workers": 3
-}
-```
-
----
-
-## 💻 Mẫu Gọi Từ Các Dự Án Khác
-
-### Python (Chỉ 3 dòng code):
-```python
-import requests
-
-res = requests.post("http://localhost:8001/api/v1/download", json={
-    "url": "https://vt.tiktok.com/ZSVf9cXvW/"
-}).json()
-
-if res["success"]:
-    print("Đường dẫn file video:", res["file_path"])
-    print("Tiêu đề:", res["title"])
-```
-
-### Node.js / JavaScript (Fetch):
-```javascript
-const res = await fetch("http://localhost:8001/api/v1/download", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ url: "https://vt.tiktok.com/ZSVf9cXvW/" })
-});
-const data = await res.json();
-console.log(data.file_path);
-```
-
-### cURL:
-```bash
-curl -X POST "http://localhost:8001/api/v1/download" \
-     -H "Content-Type: application/json" \
-     -d '{"url": "https://vt.tiktok.com/ZSVf9cXvW/"}'
-```

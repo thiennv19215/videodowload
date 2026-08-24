@@ -9,13 +9,14 @@ from core.models import (
     BatchDownloadRequest,
 )
 from core.registry import default_downloader
+from core.ip_rotator import get_current_public_ip, rotate_vps_elastic_ip
 
 DOWNLOAD_DIR = os.getenv("DOWNLOAD_DIR", "./downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 app = FastAPI(
     title="Centralized Video Downloader API",
-    description="Dịch vụ tải video đa nền tảng (TikTok, Douyin, Facebook, YouTube...) không logo, hỗ trợ đa luồng và quét kênh.",
+    description="Dịch vụ tải video đa nền tảng (TikTok, Douyin, Facebook, YouTube...) không logo, hỗ trợ đa luồng và xoay IP tự động.",
     version="1.0.0",
 )
 
@@ -33,11 +34,34 @@ app.mount("/files", StaticFiles(directory=DOWNLOAD_DIR), name="files")
 
 @app.get("/health")
 def health_check():
+    ip_info = get_current_public_ip()
     return {
         "status": "healthy",
         "service": "video-downloader",
+        "current_ip": ip_info.get("ip"),
         "supported_platforms": ["tiktok", "douyin", "facebook", "generic_ytdlp"],
     }
+
+
+@app.get("/api/v1/ip-status")
+def ip_status():
+    """Kiểm tra IP hiện tại của VPS và cấu hình xoay IP."""
+    ip_info = get_current_public_ip()
+    return {
+        "success": True,
+        "public_ip": ip_info.get("ip"),
+        "aws_instance_id": os.getenv("AWS_INSTANCE_ID", ""),
+        "aws_region": os.getenv("AWS_REGION", "ap-southeast-1"),
+        "has_proxy_rotation_url": bool(os.getenv("PROXY_ROTATION_URL")),
+    }
+
+
+@app.post("/api/v1/rotate-ip")
+def trigger_rotate_ip(force: bool = False):
+    """Kích hoạt xoay Elastic IP VPS hoặc xoay Proxy theo yêu cầu."""
+    result = rotate_vps_elastic_ip(force=force)
+    return result
+
 
 
 @app.post("/api/v1/download")
