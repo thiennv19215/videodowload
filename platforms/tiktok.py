@@ -9,6 +9,8 @@ import urllib.request
 from typing import List, Tuple, Optional
 
 from core.base import BaseDownloader
+from core.file_safety import build_output_path
+from core.http_download import stream_response_to_file
 from core.models import DownloadResult
 from core.security import (
     TIKTOK_HOSTS,
@@ -16,6 +18,7 @@ from core.security import (
     VideoHostRedirectHandler,
     validate_public_http_url,
     validate_public_video_url,
+    url_matches_hosts,
 )
 from core.ytdlp_runner import (
     check_video_stream,
@@ -31,7 +34,7 @@ class TikTokDownloader(BaseDownloader):
     def can_handle(self, url: str) -> bool:
         raw = str(url or "").lower().strip()
         return (
-            any(host in raw for host in ["tiktok.com", "vt.tiktok", "vm.tiktok", "t.tiktok"])
+            url_matches_hosts(raw, TIKTOK_HOSTS)
             or (raw.isdigit() and len(raw) >= 15)
             or raw.startswith("@")
         )
@@ -81,16 +84,27 @@ class TikTokDownloader(BaseDownloader):
         custom_filename: Optional[str] = None,
         *,
         prefer_single_file: bool = False,
-        allow_auto_rotate: bool = True,
+        allow_auto_rotate: Optional[bool] = None,
         **kwargs,
     ) -> DownloadResult:
         os.makedirs(dest_dir, exist_ok=True)
+        url = validate_public_video_url(
+            url,
+            resolve_dns=True,
+            allowed_hosts=TIKTOK_HOSTS,
+        )
         canonical_url, video_id = self.resolve_canonical_url(url)
         target_url = canonical_url if canonical_url else url
 
         url_author_match = re.search(r'/@([a-zA-Z0-9_\.]+)', target_url)
         fallback_author = url_author_match.group(1) if url_author_match else ""
         failure_signals = []
+        auto_rotate_enabled = (
+            allow_auto_rotate
+            if allow_auto_rotate is not None
+            else os.getenv("ENABLE_AUTO_IP_ROTATION", "false").lower()
+            in ("true", "1", "yes")
+        )
 
         # ==========================================
         # 1. Tầng 1: SSSTik Engine (Tối ưu TikTok Shop / Affiliate)
@@ -118,21 +132,21 @@ class TikTokDownloader(BaseDownloader):
                     for dl_url in links:
                         if not dl_url.startswith("http") or "/m/" in dl_url or "music" in dl_url:
                             continue
+                        dl_url = validate_public_http_url(dl_url, resolve_dns=True)
                         res_id = str(video_id or int(time.time() * 1000))
-                        filename = custom_filename or f"tiktok_{res_id}.mp4"
-                        save_path = os.path.join(dest_dir, filename)
+                        save_path = build_output_path(
+                            dest_dir,
+                            default_stem=f"tiktok_{res_id}",
+                            custom_filename=custom_filename,
+                        )
 
                         dl_req = urllib.request.Request(dl_url, headers={
                             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
                             "Referer": "https://ssstik.io/",
                         })
                         media_opener = urllib.request.build_opener(PublicNetworkRedirectHandler())
-                        with media_opener.open(dl_req, timeout=25) as v_resp, open(save_path, 'wb') as out_f:
-                            while True:
-                                chunk = v_resp.read(64 * 1024)
-                                if not chunk:
-                                    break
-                                out_f.write(chunk)
+                        with media_opener.open(dl_req, timeout=25) as v_resp:
+                            stream_response_to_file(v_resp, save_path)
 
                         if check_video_stream(save_path):
                             return DownloadResult(
@@ -177,8 +191,11 @@ class TikTokDownloader(BaseDownloader):
                         author_nick = author_data.get('nickname', '')
                         author_uid = str(author_data.get('unique_id') or '').strip().replace("@", "")
 
-                        filename = custom_filename or f"tiktok_{res_id}.mp4"
-                        save_path = os.path.join(dest_dir, filename)
+                        save_path = build_output_path(
+                            dest_dir,
+                            default_stem=f"tiktok_{res_id}",
+                            custom_filename=custom_filename,
+                        )
 
                         play_url = validate_public_http_url(play_url, resolve_dns=True)
                         dl_req = urllib.request.Request(play_url, headers={
@@ -186,12 +203,8 @@ class TikTokDownloader(BaseDownloader):
                             "Referer": "https://www.tiktok.com/"
                         })
                         media_opener = urllib.request.build_opener(PublicNetworkRedirectHandler())
-                        with media_opener.open(dl_req, timeout=25) as v_resp, open(save_path, 'wb') as out_f:
-                            while True:
-                                chunk = v_resp.read(64 * 1024)
-                                if not chunk:
-                                    break
-                                out_f.write(chunk)
+                        with media_opener.open(dl_req, timeout=25) as v_resp:
+                            stream_response_to_file(v_resp, save_path)
 
                         if check_video_stream(save_path):
                             return DownloadResult(
@@ -216,8 +229,11 @@ class TikTokDownloader(BaseDownloader):
         # 3. Tầng 3: yt-dlp Engine Fallback
         # ==========================================
         res_id = video_id or str(int(time.time() * 1000))
-        filename = custom_filename or f"tiktok_{res_id}.mp4"
-        save_path = os.path.join(dest_dir, filename)
+        save_path = build_output_path(
+            dest_dir,
+            default_stem=f"tiktok_{res_id}",
+            custom_filename=custom_filename,
+        )
 
         try:
             for format_selector, merge_format in format_attempts(prefer_single_file):
@@ -250,7 +266,7 @@ class TikTokDownloader(BaseDownloader):
         # ==========================================
         # 4. Tầng 4: Xoay IP AWS & Retry 1 lần
         # ==========================================
-        if allow_auto_rotate and any(is_ip_blocking_error(err) for err in failure_signals):
+        if auto_rotate_enabled and any(is_ip_blocking_error(err) for err in failure_signals):
             rot_res = rotate_vps_elastic_ip()
             if rot_res.get("success") or rot_res.get("rotation_applied"):
                 return self.download(

@@ -7,11 +7,16 @@ import json
 from typing import Optional, Tuple, List
 
 from core.base import BaseDownloader
+from core.file_safety import build_output_path
+from core.http_download import stream_response_to_file
 from core.models import DownloadResult
 from core.security import (
     PublicNetworkRedirectHandler,
     VideoHostRedirectHandler,
     validate_public_http_url,
+    validate_public_video_url,
+    DOUYIN_HOSTS,
+    url_matches_hosts,
 )
 from core.ytdlp_runner import check_video_stream, format_attempts, run_ytdlp_download
 
@@ -20,18 +25,23 @@ class DouyinDownloader(BaseDownloader):
     platform_name: str = "douyin"
 
     def can_handle(self, url: str) -> bool:
-        raw = str(url or "").lower().strip()
-        return any(domain in raw for domain in ["douyin.com", "iesdouyin.com", "v.douyin.com"])
+        return url_matches_hosts(str(url or "").strip(), DOUYIN_HOSTS)
 
     def resolve_canonical_url(self, url: str) -> Tuple[str, str]:
         clean_url = str(url or "").strip()
+        validate_public_video_url(
+            clean_url,
+            resolve_dns=True,
+            allowed_hosts=DOUYIN_HOSTS,
+        )
         canonical = clean_url
         if "v.douyin.com" in clean_url or "iesdouyin.com" in clean_url:
             try:
                 req = urllib.request.Request(clean_url, headers={
                     'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15'
                 })
-                with urllib.request.urlopen(req, timeout=8) as resp:
+                opener = urllib.request.build_opener(VideoHostRedirectHandler(DOUYIN_HOSTS))
+                with opener.open(req, timeout=8) as resp:
                     canonical = resp.geturl()
             except Exception:
                 pass
@@ -53,8 +63,11 @@ class DouyinDownloader(BaseDownloader):
         canonical_url, video_id = self.resolve_canonical_url(url)
         target_url = canonical_url if canonical_url else url
         res_id = str(video_id or int(time.time() * 1000))
-        filename = custom_filename or f"douyin_{res_id}.mp4"
-        save_path = os.path.join(dest_dir, filename)
+        save_path = build_output_path(
+            dest_dir,
+            default_stem=f"douyin_{res_id}",
+            custom_filename=custom_filename,
+        )
 
         # 1. Thử qua TikWM API hỗ trợ Douyin
         try:
@@ -78,12 +91,8 @@ class DouyinDownloader(BaseDownloader):
                         "Referer": "https://www.douyin.com/"
                     })
                     media_opener = urllib.request.build_opener(PublicNetworkRedirectHandler())
-                    with media_opener.open(dl_req, timeout=25) as v_resp, open(save_path, 'wb') as out_f:
-                        while True:
-                            chunk = v_resp.read(64 * 1024)
-                            if not chunk:
-                                break
-                            out_f.write(chunk)
+                    with media_opener.open(dl_req, timeout=25) as v_resp:
+                        stream_response_to_file(v_resp, save_path)
 
                     if check_video_stream(save_path):
                         return DownloadResult(

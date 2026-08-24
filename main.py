@@ -1,53 +1,253 @@
 import os
-from fastapi import FastAPI, HTTPException
+from pathlib import Path
+
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+
+load_dotenv()
 
 from core.models import (
     DownloadRequest,
     ChannelVideosRequest,
     BatchDownloadRequest,
+    DownloadJobRequest,
+    ExtractRequest,
+    ChannelRequest,
+    ZipRequest,
+    ExtractResponse,
+    DownloadResponse,
+    BatchDownloadResponse,
+    JobStatusResponse,
 )
 from core.registry import default_downloader
+from core.auth import require_admin_api_key, require_api_key
+from core.jobs import (
+    QUEUE_NAMES,
+    QueueCapacityError,
+    QueueStateError,
+    QueueUnavailableError,
+    cancel_download_job,
+    enqueue_download_job,
+    get_download_job,
+    get_redis_connection,
+    serialize_job,
+)
 from core.ip_rotator import get_current_public_ip, rotate_vps_elastic_ip
-from core.storage import default_storage
+from core.lightweight_api import (
+    ExtractError,
+    InvalidTokenError,
+    TokenUseLimitError,
+    DownloadTooLargeError,
+    UpstreamStreamError,
+    create_zip_token,
+    extract_batch,
+    extract_channel,
+    extract_runtime_snapshot,
+    extract_video,
+    iter_streaming_zip,
+    reserve_zip_target,
+    iter_stream_proxy,
+    open_stream_proxy,
+    acquire_stream_slot,
+    release_stream_slot,
+)
+from core.rate_limit import public_api_limiter, public_stream_limiter
 
 DOWNLOAD_DIR = os.getenv("DOWNLOAD_DIR", "./downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(
     title="Centralized Video Downloader API",
-    description="Dịch vụ tải video đa nền tảng (TikTok, Douyin, Facebook, YouTube...) không logo, hỗ trợ đa luồng, xoay IP tự động và lưu trữ Cloudflare R2.",
-    version="1.0.0",
+    description="Dịch vụ extract video đa nền tảng, trả link stream của backend và không lưu media.",
+    version="1.4.1",
 )
+
+configured_cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=configured_cors_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Mount thư mục lưu file để các dự án khác có thể tải video qua HTTP URL (khi lưu local)
-app.mount("/files", StaticFiles(directory=DOWNLOAD_DIR), name="files")
+
+@app.middleware("http")
+async def limit_public_extract_requests(request: Request, call_next):
+    limited_paths = {"/api/extract", "/api/channel", "/api/zip", "/api/stream"}
+    if request.url.path in limited_paths:
+        client_host = request.client.host if request.client else "unknown"
+        limiter = public_stream_limiter if request.url.path == "/api/stream" else public_api_limiter
+        allowed, remaining, retry_after = limiter.check(client_host)
+        if not allowed:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Bạn gửi quá nhiều yêu cầu, vui lòng thử lại sau"},
+                headers={"Retry-After": str(retry_after)},
+            )
+        response = await call_next(request)
+        response.headers["X-RateLimit-Remaining"] = str(remaining)
+        return response
+    return await call_next(request)
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def downloader_homepage():
+    return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
+
+
+def _public_base_url(request: Request | None) -> str:
+    configured = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if configured:
+        return configured
+    return str(request.base_url).rstrip("/") if request is not None else ""
+
+
+def _queue_snapshot() -> dict:
+    if not os.getenv("REDIS_URL", "").strip():
+        return {"running": 0, "waiting": 0}
+    try:
+        from rq import Queue
+        from rq.registry import StartedJobRegistry
+
+        connection = get_redis_connection()
+        connection.ping()
+        return {
+            "running": sum(
+                StartedJobRegistry(name, connection=connection).count
+                for name in QUEUE_NAMES
+            ),
+            "waiting": sum(Queue(name, connection=connection).count for name in QUEUE_NAMES),
+        }
+    except Exception:
+        return {"running": 0, "waiting": 0, "available": False}
+
+
+@app.get("/files/{file_path:path}", include_in_schema=False)
+def download_local_file(file_path: str, _: None = Depends(require_api_key)):
+    root = Path(DOWNLOAD_DIR).resolve()
+    target = (root / file_path).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Không tìm thấy file") from exc
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy file")
+    return FileResponse(target, media_type="video/mp4", filename=target.name)
 
 
 @app.get("/health")
 def health_check():
-    ip_info = get_current_public_ip()
     return {
+        "ok": True,
+        "queue": _queue_snapshot(),
+        "extract": extract_runtime_snapshot(),
         "status": "healthy",
         "service": "video-downloader",
-        "current_ip": ip_info.get("ip"),
-        "r2_storage_configured": default_storage.is_configured(),
-        "r2_storage_enabled": default_storage.is_enabled(),
-        "supported_platforms": ["tiktok", "douyin", "facebook", "generic_ytdlp"],
+        "delivery_mode": "proxy_stream",
+        "async_queue_configured": bool(os.getenv("REDIS_URL", "").strip()),
+        "supported_platforms": [
+            "tiktok",
+            "douyin",
+            "facebook",
+            "youtube",
+            "generic_ytdlp",
+        ],
     }
 
 
+@app.post("/api/extract", response_model=ExtractResponse)
+def extract_download_options(req: ExtractRequest, request: Request):
+    """Bóc metadata và trả link stream của backend; không lộ URL provider."""
+    try:
+        return extract_video(req.url, _public_base_url(request))
+    except ExtractError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/stream")
+def stream_resolved_format(
+    t: str,
+    range_header: str | None = Header(None, alias="Range"),
+):
+    """Proxy video theo luồng từ provider, hỗ trợ Range và không lưu file."""
+    if not acquire_stream_slot():
+        raise HTTPException(status_code=503, detail="Dịch vụ stream đang bận, vui lòng thử lại")
+    try:
+        upstream, status_code, headers = open_stream_proxy(t, range_header)
+    except TokenUseLimitError as exc:
+        release_stream_slot()
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "60"}) from exc
+    except InvalidTokenError as exc:
+        release_stream_slot()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DownloadTooLargeError as exc:
+        release_stream_slot()
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except UpstreamStreamError as exc:
+        release_stream_slot()
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except ValueError as exc:
+        release_stream_slot()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        release_stream_slot()
+        raise
+    return StreamingResponse(
+        iter_stream_proxy(upstream, on_close=release_stream_slot),
+        status_code=status_code,
+        headers=headers,
+    )
+
+
+@app.post("/api/channel")
+def list_channel_items(req: ChannelRequest):
+    """Liệt kê channel/playlist/profile bằng flat extraction, không tải video."""
+    try:
+        return extract_channel(req.url, req.limit)
+    except ExtractError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/zip")
+def prepare_streaming_zip(req: ZipRequest, request: Request):
+    """Tạo token ZIP; chưa tải dữ liệu ở bước POST này."""
+    return create_zip_token(req.urls, req.quality, _public_base_url(request))
+
+
+@app.get("/api/zip")
+def download_streaming_zip(t: str):
+    """Đọc từng CDN và đóng gói ZIP theo luồng, không ghi file xuống server."""
+    try:
+        # Giữ lượt dùng trước khi response headers được gửi.
+        payload = reserve_zip_target(t)
+    except TokenUseLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "60"}) from exc
+    except InvalidTokenError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return StreamingResponse(
+        iter_streaming_zip(t, reserved_payload=payload),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="gendownload.zip"',
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
 @app.get("/api/v1/ip-status")
-def ip_status():
+def ip_status(_: None = Depends(require_admin_api_key)):
     """Kiểm tra IP hiện tại của VPS và cấu hình xoay IP."""
     ip_info = get_current_public_ip()
     return {
@@ -59,75 +259,118 @@ def ip_status():
     }
 
 
-@app.get("/api/v1/storage/status")
-def storage_status():
-    """Kiểm tra cấu hình lưu trữ Cloudflare R2."""
-    return {
-        "configured": default_storage.is_configured(),
-        "enabled": default_storage.is_enabled(),
-        "bucket_name": default_storage.bucket_name if default_storage.is_configured() else "",
-        "public_domain": default_storage.public_domain,
-        "auto_delete_local": default_storage.auto_delete_local,
-    }
-
-
 @app.post("/api/v1/rotate-ip")
-def trigger_rotate_ip(force: bool = False):
+def trigger_rotate_ip(
+    force: bool = False,
+    _: None = Depends(require_admin_api_key),
+):
     """Kích hoạt xoay Elastic IP VPS hoặc xoay Proxy theo yêu cầu."""
     result = rotate_vps_elastic_ip(force=force)
     return result
 
 
-@app.post("/api/v1/download")
-def download_single_video(req: DownloadRequest):
+@app.post("/api/v1/download", response_model=DownloadResponse)
+def download_single_video(
+    req: DownloadRequest,
+    request: Request,
+    _: None = Depends(require_api_key),
+):
     """
-    Tải 1 video đơn lẻ từ URL bất kỳ (TikTok, FB, Douyin, YouTube...).
-    Tự động bóc tách không watermark và hỗ trợ tự động tải lên Cloudflare R2.
+    Endpoint tích hợp: bóc metadata và trả link stream của backend.
+    Không tải trước, lưu file hoặc ghép FFmpeg.
     """
-    res = default_downloader.download(
-        url=req.url,
-        dest_dir=req.dest_dir or DOWNLOAD_DIR,
-        custom_filename=req.custom_filename,
-        prefer_single_file=req.prefer_single_file,
-    )
-    if not res.success:
-        raise HTTPException(status_code=400, detail=res.error or "Tải video thất bại")
-    
-    result_dict = res.to_dict()
-    
-    # Xác định có upload lên Cloudflare R2 không
-    should_upload_r2 = (
-        req.upload_to_r2 if req.upload_to_r2 is not None else default_storage.is_enabled()
-    )
+    try:
+        return {"success": True, **extract_video(req.url, _public_base_url(request))}
+    except ExtractError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if res.file_path and os.path.exists(res.file_path):
-        filename = os.path.basename(res.file_path)
-        local_url = f"/files/{filename}"
-        result_dict["local_download_url"] = local_url
-        result_dict["download_url"] = local_url
 
-        if should_upload_r2:
-            upload_res = default_storage.upload_file(
-                local_file_path=res.file_path,
-                auto_delete=req.delete_local_after_upload,
-            )
-            result_dict["r2"] = upload_res
-            if upload_res.get("success"):
-                result_dict["download_url"] = upload_res["r2_url"]
-                result_dict["r2_url"] = upload_res["r2_url"]
+@app.post(
+    "/api/v1/jobs",
+    status_code=202,
+    response_model=JobStatusResponse,
+    response_model_exclude_none=True,
+)
+def create_download_job(
+    req: DownloadJobRequest,
+    _: None = Depends(require_api_key),
+):
+    try:
+        job = enqueue_download_job(
+            url=req.url,
+            idempotency_key=req.idempotency_key,
+            public_base_url=os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/"),
+        )
+        response = serialize_job(job)
+        response["status_url"] = f"/api/v1/jobs/{job.id}"
+        return response
+    except QueueCapacityError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    except QueueUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    return result_dict
+
+@app.get(
+    "/api/v1/jobs/{job_id}",
+    response_model=JobStatusResponse,
+    response_model_exclude_none=True,
+)
+def get_download_job_status(
+    job_id: str,
+    _: None = Depends(require_api_key),
+):
+    try:
+        job = get_download_job(job_id)
+    except QueueUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if job is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy download job")
+    return serialize_job(job)
+
+
+@app.delete(
+    "/api/v1/jobs/{job_id}",
+    response_model=JobStatusResponse,
+    response_model_exclude_none=True,
+)
+def cancel_download_job_endpoint(
+    job_id: str,
+    _: None = Depends(require_api_key),
+):
+    try:
+        job = cancel_download_job(job_id)
+    except QueueStateError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except QueueUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if job is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy download job")
+    return serialize_job(job)
 
 
 @app.post("/api/v1/channel/videos")
-def get_channel_latest_videos(req: ChannelVideosRequest):
+def get_channel_latest_videos(
+    req: ChannelVideosRequest,
+    _: None = Depends(require_api_key),
+):
     """
     Cào danh sách các video mới nhất từ trang profile kênh (TikTok, v.v.).
     """
-    video_urls = default_downloader.get_channel_videos(
-        username_or_url=req.username_or_url,
-        limit=req.limit,
-    )
+    if str(req.username_or_url).strip().startswith(("http://", "https://")):
+        try:
+            result = extract_channel(req.username_or_url, req.limit)
+        except ExtractError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "success": True,
+            "username_or_url": req.username_or_url,
+            "count": result["count"],
+            "video_urls": [item["url"] for item in result["items"]],
+            "items": result["items"],
+            "source": result["source"],
+        }
+
+    video_urls = default_downloader.get_channel_videos(req.username_or_url, limit=req.limit)
     return {
         "success": True,
         "username_or_url": req.username_or_url,
@@ -136,40 +379,20 @@ def get_channel_latest_videos(req: ChannelVideosRequest):
     }
 
 
-@app.post("/api/v1/batch-download")
-def download_batch_videos(req: BatchDownloadRequest):
+@app.post("/api/v1/batch-download", response_model=BatchDownloadResponse)
+def download_batch_videos(
+    req: BatchDownloadRequest,
+    request: Request,
+    _: None = Depends(require_api_key),
+):
     """
-    Tải hàng loạt video cùng lúc với chế độ đa luồng song song.
-    Tự động hỗ trợ upload lên Cloudflare R2.
+    Bóc link stream backend hàng loạt và không lưu file.
     """
-    res = default_downloader.download_batch(
+    return extract_batch(
         urls=req.urls,
-        dest_dir=req.dest_dir or DOWNLOAD_DIR,
         max_workers=req.max_workers,
+        base_url=_public_base_url(request),
     )
-
-    should_upload_r2 = (
-        req.upload_to_r2 if req.upload_to_r2 is not None else default_storage.is_enabled()
-    )
-
-    if should_upload_r2 and "results" in res:
-        for item in res["results"]:
-            if item.get("success") and item.get("file_path") and os.path.exists(item["file_path"]):
-                filename = os.path.basename(item["file_path"])
-                item["local_download_url"] = f"/files/{filename}"
-                upload_res = default_storage.upload_file(
-                    local_file_path=item["file_path"],
-                    auto_delete=req.delete_local_after_upload,
-                )
-                item["r2"] = upload_res
-                if upload_res.get("success"):
-                    item["download_url"] = upload_res["r2_url"]
-                    item["r2_url"] = upload_res["r2_url"]
-            elif item.get("success") and item.get("file_path"):
-                filename = os.path.basename(item["file_path"])
-                item["download_url"] = f"/files/{filename}"
-
-    return res
 
 
 if __name__ == "__main__":
@@ -177,4 +400,3 @@ if __name__ == "__main__":
     port = int(os.getenv("PORT", 8001))
     print(f"[*] Khởi động Centralized Video Downloader API tại: http://localhost:{port}")
     uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True)
-

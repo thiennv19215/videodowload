@@ -6,8 +6,15 @@ from urllib.request import HTTPRedirectHandler
 
 TIKTOK_HOSTS = (
     "tiktok.com",
+)
+DOUYIN_HOSTS = (
     "douyin.com",
     "iesdouyin.com",
+)
+YOUTUBE_HOSTS = (
+    "youtube.com",
+    "youtu.be",
+    "youtube-nocookie.com",
 )
 FACEBOOK_HOSTS = (
     "facebook.com",
@@ -15,12 +22,20 @@ FACEBOOK_HOSTS = (
     "fb.me",
     "fb.com",
 )
-VIDEO_HOSTS = TIKTOK_HOSTS + FACEBOOK_HOSTS
+VIDEO_HOSTS = TIKTOK_HOSTS + DOUYIN_HOSTS + FACEBOOK_HOSTS + YOUTUBE_HOSTS
+BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain"}
 
 
 def _host_matches(hostname: str, allowed_hosts: Iterable[str]) -> bool:
     host = (hostname or "").lower().rstrip(".")
     return any(host == allowed or host.endswith(f".{allowed}") for allowed in allowed_hosts)
+
+
+def url_matches_hosts(value: str, allowed_hosts: Iterable[str]) -> bool:
+    parsed = urlparse(str(value or "").strip())
+    return parsed.scheme in {"http", "https"} and _host_matches(
+        parsed.hostname or "", allowed_hosts
+    )
 
 
 def validate_public_video_url(
@@ -36,6 +51,15 @@ def validate_public_video_url(
         raise ValueError("URL video phải dùng giao thức http/https và có hostname hợp lệ")
     if parsed.username or parsed.password:
         raise ValueError("URL video không được chứa thông tin đăng nhập")
+    host = parsed.hostname.lower().rstrip(".")
+    if host in BLOCKED_HOSTNAMES or host.endswith((".local", ".internal", ".localhost")):
+        raise ValueError("URL video không được trỏ tới hostname nội bộ")
+    try:
+        direct_ip = ipaddress.ip_address(host)
+    except ValueError:
+        direct_ip = None
+    if direct_ip is not None and not direct_ip.is_global:
+        raise ValueError("URL video không được trỏ tới địa chỉ mạng nội bộ")
     if allowed_hosts and not _host_matches(parsed.hostname, allowed_hosts):
         raise ValueError(f"Domain không thuộc danh sách cho phép: {parsed.hostname}")
     if resolve_dns:
@@ -58,6 +82,15 @@ def validate_public_http_url(value: str, *, resolve_dns: bool = True) -> str:
         raise ValueError("URL media phải dùng http/https và có hostname hợp lệ")
     if parsed.username or parsed.password:
         raise ValueError("URL media không được chứa thông tin đăng nhập")
+    host = parsed.hostname.lower().rstrip(".")
+    if host in BLOCKED_HOSTNAMES or host.endswith((".local", ".internal", ".localhost")):
+        raise ValueError("URL media không được trỏ tới hostname nội bộ")
+    try:
+        direct_ip = ipaddress.ip_address(host)
+    except ValueError:
+        direct_ip = None
+    if direct_ip is not None and not direct_ip.is_global:
+        raise ValueError("URL media không được trỏ tới địa chỉ mạng nội bộ")
     try:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
     except ValueError as exc:

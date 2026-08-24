@@ -1,0 +1,47 @@
+import os
+import threading
+import time
+from collections import defaultdict, deque
+
+
+class FixedWindowRateLimiter:
+    """Giới hạn nhẹ theo IP trong một process, không cần Redis."""
+
+    def __init__(
+        self,
+        env_name: str = "PUBLIC_RATE_LIMIT_PER_MINUTE",
+        default_limit: int = 60,
+    ) -> None:
+        self._env_name = env_name
+        self._default_limit = max(1, int(default_limit))
+        self._events: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, key: str) -> tuple[bool, int, int]:
+        limit = max(1, int(os.getenv(self._env_name, str(self._default_limit))))
+        window = 60.0
+        now = time.monotonic()
+        cutoff = now - window
+        with self._lock:
+            events = self._events[key]
+            while events and events[0] <= cutoff:
+                events.popleft()
+            if len(events) >= limit:
+                retry_after = max(1, int(window - (now - events[0])))
+                return False, 0, retry_after
+            events.append(now)
+            remaining = max(0, limit - len(events))
+
+            # Dọn các IP cũ để map không tăng mãi khi API public.
+            if len(self._events) > 10_000:
+                stale = [item_key for item_key, values in self._events.items() if not values or values[-1] <= cutoff]
+                for item_key in stale:
+                    self._events.pop(item_key, None)
+            return True, remaining, 0
+
+
+public_api_limiter = FixedWindowRateLimiter()
+public_stream_limiter = FixedWindowRateLimiter(
+    "PUBLIC_STREAM_RATE_LIMIT_PER_MINUTE",
+    30,
+)

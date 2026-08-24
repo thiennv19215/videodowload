@@ -1,0 +1,122 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException
+
+import main
+import lite_main
+from fastapi.testclient import TestClient
+from core.auth import require_admin_api_key, require_api_key
+from core.models import BatchDownloadRequest
+from core.ytdlp_runner import check_video_stream
+
+
+class ApiContractTests(unittest.TestCase):
+    def test_homepage_assets_exist_and_api_routes_remain_available(self):
+        response = main.downloader_homepage()
+        self.assertEqual(Path(response.path).name, "index.html")
+        self.assertTrue(Path(response.path).is_file())
+        self.assertTrue((main.STATIC_DIR / "styles.css").is_file())
+        self.assertTrue((main.STATIC_DIR / "app.js").is_file())
+        paths = main.app.openapi()["paths"]
+        self.assertIn("post", paths["/api/extract"])
+        self.assertIn("post", paths["/api/channel"])
+
+        lite_paths = lite_main.app.openapi()["paths"]
+        self.assertIn("post", lite_paths["/api/extract"])
+        self.assertNotIn("/api/v1/jobs", lite_paths)
+
+    def test_public_download_models_do_not_expose_filesystem_paths(self):
+        schema = main.app.openapi()["components"]["schemas"]
+        download_properties = schema["DownloadRequest"]["properties"]
+        batch_properties = schema["BatchDownloadRequest"]["properties"]
+
+        self.assertNotIn("dest_dir", download_properties)
+        self.assertNotIn("custom_filename", download_properties)
+        self.assertNotIn("dest_dir", batch_properties)
+        self.assertEqual(set(download_properties), {"url"})
+        response_schema = main.app.openapi()["paths"]["/api/v1/download"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
+        self.assertEqual(response_schema["$ref"], "#/components/schemas/DownloadResponse")
+        format_properties = schema["MediaFormatResponse"]["properties"]
+        self.assertNotIn("url", format_properties)
+        self.assertIn("download_url", format_properties)
+        self.assertIn("stream_url", format_properties)
+
+    def test_api_and_admin_keys_are_separate(self):
+        with patch.dict(
+            os.environ,
+            {"API_KEY": "download-secret", "ADMIN_API_KEY": "admin-secret"},
+            clear=False,
+        ):
+            require_api_key("download-secret", None)
+            require_admin_api_key("admin-secret", None)
+            with self.assertRaises(HTTPException):
+                require_admin_api_key("download-secret", None)
+
+    def test_openapi_declares_auth_only_for_protected_contract(self):
+        schema = main.app.openapi()
+        security_schemes = schema["components"]["securitySchemes"]
+        self.assertIn("ApiKeyAuth", security_schemes)
+        self.assertIn("BearerAuth", security_schemes)
+        self.assertIsNone(schema["paths"]["/api/extract"]["post"].get("security"))
+        self.assertEqual(
+            schema["paths"]["/api/v1/download"]["post"]["security"],
+            [{"ApiKeyAuth": []}, {"BearerAuth": []}],
+        )
+
+    def test_invalid_stream_requests_release_concurrency_slot(self):
+        client = TestClient(main.app)
+        for _ in range(10):
+            response = client.get("/api/stream", params={"t": "missing-token"})
+            self.assertEqual(response.status_code, 404)
+
+    def test_batch_returns_direct_formats_without_filesystem_paths(self):
+        response = {
+            "success": True,
+            "total_requested": 1,
+            "total_downloaded": 1,
+            "total_failed": 0,
+            "downloaded": [
+                {
+                    "success": True,
+                    "source_url": "https://www.youtube.com/watch?v=abc",
+                    "formats": [
+                        {
+                            "download_url": "https://api.example/api/stream?t=token",
+                            "stream_url": "https://api.example/api/stream?t=token",
+                        }
+                    ],
+                }
+            ],
+            "failed": [],
+        }
+        request = BatchDownloadRequest(urls=["https://www.youtube.com/watch?v=abc"])
+
+        with patch.object(main, "extract_batch", return_value=response):
+            result = main.download_batch_videos(request, None)
+
+        item = result["downloaded"][0]
+        self.assertEqual(
+            item["formats"][0]["download_url"],
+            "https://api.example/api/stream?t=token",
+        )
+        self.assertNotIn("url", item["formats"][0])
+        self.assertNotIn("file_path", item)
+
+    def test_ffprobe_rejection_is_not_treated_as_valid_video(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            candidate = Path(temp_dir, "not-video.mp4")
+            candidate.write_bytes(b"x" * 20_000)
+            failed_probe = subprocess.CompletedProcess([], 1, "", "invalid")
+            with patch("core.ytdlp_runner.shutil.which", return_value="ffprobe"), patch(
+                "core.ytdlp_runner.subprocess.run", return_value=failed_probe
+            ):
+                self.assertFalse(check_video_stream(str(candidate)))
+
+
+if __name__ == "__main__":
+    unittest.main()

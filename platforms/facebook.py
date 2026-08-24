@@ -6,6 +6,8 @@ import urllib.request
 from typing import Optional
 
 from core.base import BaseDownloader
+from core.file_safety import build_output_path
+from core.http_download import stream_response_to_file
 from core.models import DownloadResult
 from core.security import (
     FACEBOOK_HOSTS,
@@ -13,6 +15,7 @@ from core.security import (
     VideoHostRedirectHandler,
     validate_public_http_url,
     validate_public_video_url,
+    url_matches_hosts,
 )
 from core.ytdlp_runner import check_video_stream, format_attempts, run_ytdlp_download
 
@@ -41,8 +44,7 @@ class FacebookDownloader(BaseDownloader):
     platform_name: str = "facebook"
 
     def can_handle(self, url: str) -> bool:
-        raw = str(url or "").lower().strip()
-        return any(host in raw for host in ["facebook.com", "fb.watch", "fb.com", "fb.me"])
+        return url_matches_hosts(str(url or "").strip(), FACEBOOK_HOSTS)
 
     def resolve_canonical_url(self, url: str) -> str:
         clean_url = str(url or "").strip()
@@ -67,11 +69,19 @@ class FacebookDownloader(BaseDownloader):
         **kwargs,
     ) -> DownloadResult:
         os.makedirs(dest_dir, exist_ok=True)
+        url = validate_public_video_url(
+            url,
+            resolve_dns=True,
+            allowed_hosts=FACEBOOK_HOSTS,
+        )
         target_url = self.resolve_canonical_url(url)
         timestamp = int(time.time() * 1000)
         res_id = str(timestamp)
-        filename = custom_filename or f"facebook_{res_id}.mp4"
-        save_path = os.path.join(dest_dir, filename)
+        save_path = build_output_path(
+            dest_dir,
+            default_stem=f"facebook_{res_id}",
+            custom_filename=custom_filename,
+        )
 
         # 1. Trích xuất trực tiếp stream HD/SD từ HTML công khai
         try:
@@ -93,12 +103,8 @@ class FacebookDownloader(BaseDownloader):
                     video_stream_url = validate_public_http_url(video_stream_url, resolve_dns=True)
                     dl_req = urllib.request.Request(video_stream_url, headers=DEFAULT_FB_HEADERS)
                     media_opener = urllib.request.build_opener(PublicNetworkRedirectHandler())
-                    with media_opener.open(dl_req, timeout=30) as v_resp, open(save_path, 'wb') as out_f:
-                        while True:
-                            chunk = v_resp.read(64 * 1024)
-                            if not chunk:
-                                break
-                            out_f.write(chunk)
+                    with media_opener.open(dl_req, timeout=30) as v_resp:
+                        stream_response_to_file(v_resp, save_path)
 
                     if check_video_stream(save_path):
                         return DownloadResult(

@@ -1,5 +1,6 @@
 import os
 import signal
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -57,6 +58,8 @@ def check_video_stream(file_path: str) -> bool:
     size = os.path.getsize(file_path)
     if size < 10_000:
         return False
+    if not shutil.which("ffprobe"):
+        return size > 10_000
     try:
         cmd = [
             "ffprobe", "-v", "error",
@@ -66,12 +69,9 @@ def check_video_stream(file_path: str) -> bool:
             file_path
         ]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-        if res.returncode == 0 and "video" in res.stdout.lower():
-            return True
-    except Exception:
-        # Nếu máy chưa cài ffprobe, chấp nhận file có dung lượng hợp lệ (> 10KB)
-        return size > 10_000
-    return True
+        return res.returncode == 0 and "video" in res.stdout.lower()
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def run_ytdlp_download(
@@ -94,7 +94,13 @@ def run_ytdlp_download(
         "-f", format_selector,
         "-o", output_path,
         "--no-continue",
+        "--retries", os.getenv("YTDLP_RETRIES", "3"),
+        "--fragment-retries", os.getenv("YTDLP_FRAGMENT_RETRIES", "3"),
+        "--max-filesize", f"{max(1, int(os.getenv('MAX_VIDEO_SIZE_MB', '1024')))}M",
     ]
+    max_duration = max(0, int(os.getenv("MAX_VIDEO_DURATION_SECONDS", "0")))
+    if max_duration:
+        cmd.extend(["--match-filter", f"duration <= {max_duration}"])
     if merge_output_format:
         cmd.extend(["--merge-output-format", merge_output_format])
     if user_agent:

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6f9ff" />
+    <meta
+      name="description"
+      content="Bóc link tải video trực tiếp từ YouTube, TikTok, Facebook, Instagram và nhiều nền tảng khác."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Tải về Video" />
+    <meta property="og:description" content="Link trực tiếp. Không lưu máy chủ." />
+    <meta property="og:image" content="/static/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Tải về Video" />
+    <meta name="twitter:description" content="Link trực tiếp. Không lưu máy chủ." />
+    <meta name="twitter:image" content="/static/og.png" />
+    <title>Tải về Video</title>
+    <link rel="icon" type="image/png" href="/static/og.png" />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <main class="page-shell">
+      <section class="hero" aria-labelledby="page-title">
+        <p class="eyebrow">TRÌNH TẢI VIDEO ĐA NỀN TẢNG</p>
+        <h1 id="page-title">Tải về Video</h1>
+        <p class="intro">
+          Chọn chất lượng video, tải âm thanh hoặc duyệt cả kênh.<br />
+          Link tải trực tiếp từ nền tảng, không lưu lại trên máy chủ.
+        </p>
+
+        <div class="mode-switch" role="tablist" aria-label="Chọn loại liên kết">
+          <button class="mode-tab is-active" type="button" role="tab" aria-selected="true" data-mode="link">
+            <span class="tab-icon" aria-hidden="true">▻</span>
+            Liên kết
+          </button>
+          <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="channel">
+            <span class="tab-icon" aria-hidden="true">▣</span>
+            Kênh
+          </button>
+        </div>
+
+        <div class="media-switch" id="media-switch" role="tablist" aria-label="Chọn loại nội dung">
+          <button class="media-tab is-active" type="button" role="tab" aria-selected="true" data-media="video">Video</button>
+          <button class="media-tab" type="button" role="tab" aria-selected="false" data-media="audio">Âm thanh</button>
+        </div>
+
+        <form class="search-form" id="download-form">
+          <label class="sr-only" for="video-url">Liên kết video hoặc kênh</label>
+          <textarea
+            id="video-url"
+            name="url"
+            inputmode="url"
+            autocomplete="url"
+            rows="1"
+            placeholder="Dán liên kết video vào đây…"
+            required
+          ></textarea>
+          <button class="primary-button" type="submit">
+            <span aria-hidden="true">↓</span>
+            <span class="button-label">Tải về</span>
+          </button>
+        </form>
+
+        <p class="form-note" id="form-note">Có thể dán tối đa 20 liên kết, phân tách bằng dấu phẩy hoặc xuống dòng.</p>
+      </section>
+
+      <section class="status-panel" id="status-panel" aria-live="polite" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <p id="status-text">Đang lấy thông tin video…</p>
+      </section>
+
+      <section class="result-section" id="result-section" aria-live="polite" hidden></section>
+
+      <section class="platform-section" aria-labelledby="platform-title">
+        <h2 id="platform-title">TẢI TỪ CÁC TRANG KHÁC</h2>
+        <div class="platform-grid">
+          <article class="platform-card platform-youtube"><span class="platform-icon">▶</span><span>YouTube</span></article>
+          <article class="platform-card platform-tiktok"><span class="platform-icon">♪</span><span>TikTok</span></article>
+          <article class="platform-card platform-instagram"><span class="platform-icon">◎</span><span>Instagram</span></article>
+          <article class="platform-card platform-facebook"><span class="platform-icon">f</span><span>Facebook</span></article>
+          <article class="platform-card platform-douyin"><span class="platform-icon">♪</span><span>Douyin</span></article>
+          <article class="platform-card platform-bilibili"><span class="platform-icon">TV</span><span>Bilibili</span></article>
+          <article class="platform-card platform-x"><span class="platform-icon">X</span><span>Twitter / X</span></article>
+          <article class="platform-card platform-threads"><span class="platform-icon">@</span><span>Threads</span></article>
+        </div>
+      </section>
+    </main>
+
+    <template id="empty-result-template">
+      <div class="empty-result">
+        <div class="empty-icon" aria-hidden="true">!</div>
+        <h2>Không tìm thấy dữ liệu</h2>
+        <p>Kiểm tra lại liên kết hoặc thử một video công khai khác.</p>
+      </div>
+    </template>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

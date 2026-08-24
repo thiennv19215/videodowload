@@ -1,13 +1,20 @@
 import os
+import logging
+import threading
 from typing import List, Optional, Dict, Any
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from core.base import BaseDownloader
 from core.models import DownloadResult
+from core.security import validate_public_http_url
 from platforms.tiktok import TikTokDownloader
 from platforms.douyin import DouyinDownloader
 from platforms.facebook import FacebookDownloader
+from platforms.youtube import YouTubeDownloader
 from platforms.generic import GenericDownloader
+
+
+logger = logging.getLogger("video_downloader.registry")
 
 
 class DownloaderManager:
@@ -19,12 +26,20 @@ class DownloaderManager:
     def __init__(self, default_dest_dir: str = "./downloads"):
         self.default_dest_dir = default_dest_dir
         os.makedirs(self.default_dest_dir, exist_ok=True)
+        self.max_concurrent_downloads = max(
+            1, int(os.getenv("MAX_CONCURRENT_DOWNLOADS", "4"))
+        )
+        self.queue_wait_seconds = max(
+            1.0, float(os.getenv("DOWNLOAD_QUEUE_WAIT_SECONDS", "30"))
+        )
+        self._download_slots = threading.BoundedSemaphore(self.max_concurrent_downloads)
 
         # Đăng ký các nền tảng theo thứ tự ưu tiên
         self.providers: List[BaseDownloader] = [
             TikTokDownloader(),
             DouyinDownloader(),
             FacebookDownloader(),
+            YouTubeDownloader(),
             GenericDownloader(),  # Luôn để cuối cùng làm fallback
         ]
 
@@ -53,6 +68,16 @@ class DownloaderManager:
         clean_url = str(url or "").strip()
         target_dir = dest_dir or self.default_dest_dir
 
+        try:
+            clean_url = validate_public_http_url(clean_url, resolve_dns=True)
+        except ValueError as exc:
+            return DownloadResult(
+                success=False,
+                platform="unknown",
+                video_id="",
+                error=str(exc),
+            )
+
         provider = self.get_provider_for_url(clean_url)
         if not provider:
             return DownloadResult(
@@ -62,13 +87,36 @@ class DownloaderManager:
                 error="Không có bộ xử lý nào hỗ trợ định dạng URL này",
             )
 
-        return provider.download(
-            clean_url,
-            dest_dir=target_dir,
-            custom_filename=custom_filename,
-            prefer_single_file=prefer_single_file,
-            **kwargs,
-        )
+        acquired = self._download_slots.acquire(timeout=self.queue_wait_seconds)
+        if not acquired:
+            return DownloadResult(
+                success=False,
+                platform=provider.platform_name,
+                video_id="",
+                error="Dịch vụ đang đạt giới hạn tải đồng thời, vui lòng thử lại",
+            )
+        try:
+            try:
+                return provider.download(
+                    clean_url,
+                    dest_dir=target_dir,
+                    custom_filename=custom_filename,
+                    prefer_single_file=prefer_single_file,
+                    **kwargs,
+                )
+            except Exception as exc:
+                logger.exception(
+                    "Unexpected downloader error for platform %s",
+                    provider.platform_name,
+                )
+                return DownloadResult(
+                    success=False,
+                    platform=provider.platform_name,
+                    video_id="",
+                    error=f"Downloader gặp lỗi nội bộ: {exc}",
+                )
+        finally:
+            self._download_slots.release()
 
     def get_channel_videos(self, username_or_url: str, limit: int = 10) -> List[str]:
         """Cào danh sách video từ trang cá nhân của kênh (nếu hỗ trợ)"""
@@ -97,7 +145,7 @@ class DownloaderManager:
                 "failed": [],
             }
 
-        workers = max(1, min(max_workers, 10))
+        workers = max(1, min(max_workers, self.max_concurrent_downloads, 10))
         downloaded = []
         failed = []
 
@@ -124,4 +172,6 @@ class DownloaderManager:
 
 
 # Khởi tạo singleton instance mặc định
-default_downloader = DownloaderManager()
+default_downloader = DownloaderManager(
+    default_dest_dir=os.getenv("DOWNLOAD_DIR", "./downloads")
+)

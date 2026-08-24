@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.venv
+venv
+__pycache__
+*.pyc
+downloads
+cookies
+test_eic.py
+deploy_to_vps.py
+tests

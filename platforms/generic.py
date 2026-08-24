@@ -4,13 +4,15 @@ from typing import Optional
 
 from core.base import BaseDownloader
 from core.models import DownloadResult
+from core.file_safety import build_output_path
+from core.security import validate_public_http_url
 from core.ytdlp_runner import check_video_stream, format_attempts, run_ytdlp_download
 
 
 class GenericDownloader(BaseDownloader):
     """
     Bộ tải dự phòng tổng quát cho tất cả các nền tảng khác
-    (YouTube, Instagram, Twitter/X, Pinterest, Vimeo...) sử dụng yt-dlp.
+    (Instagram, Twitter/X, Pinterest, Vimeo...) sử dụng yt-dlp.
     """
     platform_name: str = "generic"
 
@@ -28,10 +30,13 @@ class GenericDownloader(BaseDownloader):
         prefer_single_file: bool = False,
         **kwargs,
     ) -> DownloadResult:
-        os.makedirs(dest_dir, exist_ok=True)
+        url = validate_public_http_url(url, resolve_dns=True)
         res_id = str(int(time.time() * 1000))
-        filename = custom_filename or f"video_{res_id}.mp4"
-        save_path = os.path.join(dest_dir, filename)
+        save_path = build_output_path(
+            dest_dir,
+            default_stem=f"video_{res_id}",
+            custom_filename=custom_filename,
+        )
 
         try:
             for format_selector, merge_format in format_attempts(prefer_single_file):

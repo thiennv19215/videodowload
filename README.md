@@ -7,12 +7,14 @@ Dịch vụ độc lập chuyên tải video sạch logo (No-watermark) từ **T
 ## 🌟 Tính Năng Nổi Bật
 
 1. **Kiến trúc Modular / Strategy Pattern:**
-   * Mỗi nền tảng nằm trong thư mục `platforms/` (`tiktok.py`, `douyin.py`, `facebook.py`, `generic.py`).
-   * Thêm nền tảng mới chỉ cần tạo file kế thừa `BaseDownloader`.
+   * Luồng trả link dùng `LinkProviderRegistry`; mỗi bên tích hợp chỉ cần implement `BaseLinkProvider`.
+   * TikTok đi riêng qua SSSTik, TikWM rồi fallback yt-dlp. Các nền tảng khác dùng provider yt-dlp tổng quát.
+   * Luồng tải file legacy vẫn tách theo nền tảng trong thư mục `platforms/`.
 2. **Đa tầng dự phòng (Multi-fallback):**
    * **TikTok:** SSSTik $\rightarrow$ TikWM API $\rightarrow$ yt-dlp $\rightarrow$ Tự động xoay IP VPS.
    * **Douyin:** TikWM unwatermarked $\rightarrow$ yt-dlp.
    * **Facebook:** Cào stream HD/SD $\rightarrow$ yt-dlp.
+   * **YouTube:** Luồng riêng bằng yt-dlp, hỗ trợ watch, Shorts, live và youtu.be.
 3. **Cơ Chế Xoay IP Đa Dạng (IP Rotator):**
    * **AWS EC2 Elastic IP:** Tự động cấp phát IP mới, gán vào VPS và giải phóng IP cũ trong 2 giây.
    * **Rotating Proxy Webhook:** Hỗ trợ gọi URL webhook để đổi IP proxy 4G/dân cư.
@@ -125,48 +127,247 @@ docker-compose up -d --build
 
 | Endpoint | Method | Chức năng |
 | :--- | :--- | :--- |
-| `/health` | `GET` | Kiểm tra trạng thái server, Public IP & Cloudflare R2 |
+| `/` | `GET` | Giao diện web nhập link, chọn format và duyệt kênh |
+| `/health` | `GET` | Kiểm tra trạng thái server, cache và provider |
+| `/api/extract` | `POST` | Bóc metadata và danh sách format, không tải file về VPS |
+| `/api/stream?t=...` | `GET` | Stream video qua backend, hỗ trợ Range và tên file tải xuống |
+| `/api/channel` | `POST` | Liệt kê video trong channel/playlist/profile bằng flat extraction |
+| `/api/zip` | `POST/GET` | Tạo token rồi stream ZIP, không lưu bundle trên server |
 | `/api/v1/ip-status` | `GET` | Xem chi tiết IP hiện tại và cấu hình xoay IP |
-| `/api/v1/storage/status`| `GET` | Xem trạng thái cấu hình Cloudflare R2 Storage |
 | `/api/v1/rotate-ip` | `POST` | Kích hoạt đổi Public IP ngay lập tức |
-| `/api/v1/download` | `POST` | Tải 1 video đơn lẻ (Hỗ trợ upload R2 & xóa local) |
+| `/api/v1/download` | `POST` | Bóc metadata và trả link stream backend (có API key) |
 | `/api/v1/channel/videos` | `POST` | Cào danh sách video từ kênh Profile |
-| `/api/v1/batch-download` | `POST` | Tải hàng loạt đa luồng (Hỗ trợ upload R2) |
+| `/api/v1/batch-download` | `POST` | Bóc link stream hàng loạt, không lưu file |
+| `/api/v1/jobs` | `POST` | Tạo job extract nền, trả kết quả ngay với HTTP 202 |
+| `/api/v1/jobs/{job_id}` | `GET` | Kiểm tra trạng thái và lấy metadata/link stream |
+| `/api/v1/jobs/{job_id}` | `DELETE` | Hủy job đang chờ hoặc đang chạy |
 | `/docs` | `GET` | Swagger UI tương tác trực tiếp |
+
+### API nhẹ tương thích kiểu GenDownload
+
+Các endpoint `/api/extract`, `/api/stream`, `/api/channel`, `/api/zip` và `/health`
+không yêu cầu API key. API cũ dưới `/api/v1/*` vẫn được giữ nguyên và vẫn yêu cầu key.
+
+```bash
+curl -X POST "http://localhost:8001/api/extract" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://www.youtube.com/watch?v=VIDEO_ID"}'
+```
+
+Kết quả có `download_url` ở top-level để Bot/Web/Worker chỉ cần đọc một trường. Đây là
+URL ngắn thuộc backend dạng `/api/stream?t=...`; URL CDN/provider gốc không xuất hiện
+trong response. Mỗi phần tử trong `formats` có `download_url` và `stream_url` cùng
+trỏ tới backend để client chọn chất lượng. Khi người dùng GET URL này, VPS proxy video
+theo luồng, chuyển tiếp header `Range`, trả `200/206` và `Content-Disposition:
+attachment`. VPS không tải trước, không ghép FFmpeg và không lưu video.
+
+Ví dụ response rút gọn:
+
+```json
+{
+  "video_id": "123",
+  "webpage_url": "https://www.tiktok.com/@creator/video/123",
+  "source": "tiktok",
+  "provider": "tikwm",
+  "title": "Caption gốc #review #congnghe",
+  "caption": "Caption gốc #review #congnghe",
+  "description": "Caption gốc #review #congnghe",
+  "content": "Caption gốc #review #congnghe",
+  "hashtags": ["#review", "#congnghe"],
+  "mentions": [],
+  "tags": [],
+  "user": {
+    "id": "user-id",
+    "username": "creator",
+    "display_name": "Creator Name",
+    "avatar_url": "https://cdn.example/avatar.jpg",
+    "profile_url": "https://www.tiktok.com/@creator"
+  },
+  "engagement": {
+    "views": 1000,
+    "likes": 100,
+    "comments": 10,
+    "shares": 5,
+    "favorites": 3,
+    "downloads": 2
+  },
+  "download_url": "https://api.example/api/stream?t=...",
+  "stream_url": "https://api.example/api/stream?t=...",
+  "formats": [
+    {
+      "label": "No watermark",
+      "type": "video",
+      "ext": "mp4",
+      "download_url": "https://api.example/api/stream?t=...",
+      "stream_url": "https://api.example/api/stream?t=..."
+    }
+  ]
+}
+```
+
+`caption`, `description` và `content` giữ nguyên text provider trả về, không cắt ngắn.
+`hashtags` và `mentions` được bóc thành danh sách riêng, hỗ trợ ký tự Unicode. `user` là
+object thống nhất để các bên tích hợp không phải tự ánh xạ tên field khác nhau giữa TikTok,
+YouTube và các nền tảng khác.
+
+Token stream tự hết hạn theo `LIGHTWEIGHT_TOKEN_TTL_SECONDS` và chỉ nhận tối đa
+`MAX_STREAM_REQUESTS_PER_TOKEN` request để hạn chế replay. Client nên gọi lại
+`/api/extract` khi nhận `404` do token hết hạn hoặc `429` do vượt số lượt sử dụng.
+Các request `Range`/resume vẫn được hỗ trợ trong hạn mức này.
+Format có nhãn `(video only)` là luồng hình rời; chọn format `type=video` có cả
+`has_video=true` và `has_audio=true` nếu cần một file phát được cả hình và tiếng.
+
+```bash
+curl -X POST "http://localhost:8001/api/channel" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://www.youtube.com/@CHANNEL/videos","limit":30}'
+
+curl -X POST "http://localhost:8001/api/zip" \
+  -H "Content-Type: application/json" \
+  -d '{"urls":["https://youtu.be/VIDEO_ID"],"quality":"720"}'
+```
+
+ZIP chỉ thêm video khi upstream công bố `Content-Length` hợp lệ. Video bị bỏ qua được
+liệt kê trong `gendownload-errors.txt`; kết nối upstream đứt giữa file sẽ làm download
+thất bại thay vì trả một video bị cắt nhưng có vẻ thành công.
+
+POST `/api/zip` chỉ tạo token. Khi GET URL trả về, service đọc từng CDN và tạo ZIP
+theo luồng, không ghi file tạm. ZIP dùng băng thông VPS nhưng không transcode. Token tự
+hết hạn. Chế độ Docker đầy đủ lưu token trong Redis dùng chung nên API và mọi worker đều
+giải quyết được cùng link; bản Lite một process dùng RAM.
+
+### Giao diện nhiều liên kết
+
+Trang `/` nhận tối đa 20 URL trong cùng một lần nhập, tự loại link trùng và chỉ gửi tối đa
+3 yêu cầu extract song song từ browser. Người dùng có thể chuyển giữa `Video` và
+`Âm thanh`; âm thanh là M4A/WebM/Opus gốc do nền tảng cung cấp, không chuyển mã MP3.
+
+Backend cache metadata video 90 giây và channel 120 giây. Những request cùng URL đang chạy
+được gộp thành một lần gọi provider. Mặc định chỉ 4 extractor được chạy đồng thời và public
+API giới hạn 60 request mỗi phút trên mỗi IP.
+
+```ini
+MAX_CONCURRENT_EXTRACTS=4
+EXTRACT_CACHE_TTL_SECONDS=90
+CHANNEL_CACHE_TTL_SECONDS=120
+EXTRACT_CACHE_MAX_ITEMS=512
+PUBLIC_RATE_LIMIT_PER_MINUTE=60
+```
+
+### Chạy chế độ Lite
+
+Chế độ Lite chỉ chạy FastAPI + provider TikTok + yt-dlp fallback, không cài FFmpeg và không
+khởi động Redis, worker và volume downloads:
+
+```bash
+docker compose -f docker-compose.lite.yml up -d --build
+```
+
+Chế độ đầy đủ cũ vẫn dùng `docker-compose.yml`. Lite phù hợp khi frontend chỉ cần metadata
+và stream qua cùng process; không dùng Lite nếu cần các endpoint quản trị AWS hoặc job RQ cũ.
 
 ---
 
-## ☁️ CẤU HÌNH CLOUDFLARE R2 (TỰ ĐỘNG UPLOAD VIDEO)
+## Xác thực API
 
-Tích hợp Cloudflare R2 giúp dịch vụ lưu trữ video không giới hạn, **miễn phí 100% băng thông tải ra (Egress)** và tự động dọn dẹp ổ cứng VPS.
+Các endpoint `/api/v1/*` và `/files/*` yêu cầu API key. Endpoint quản trị IP dùng khóa riêng.
 
-### 1. Lấy thông tin kết nối từ Cloudflare:
-1. Vào **Cloudflare Dashboard** $\rightarrow$ **R2 Object Storage** $\rightarrow$ **Create bucket** (ví dụ: `video-downloader`).
-2. Vào **Manage R2 API Tokens** $\rightarrow$ **Create API Token** (chọn quyền `Object Read & Write`).
-3. Copy **Account ID**, **Access Key ID**, **Secret Access Key**.
-4. Vào bucket vừa tạo $\rightarrow$ **Settings** $\rightarrow$ **Public Access** $\rightarrow$ Bật `R2.dev subdomain` hoặc gán **Custom Domain** (ví dụ: `https://pub-xxxx.r2.dev` hoặc `https://cdn.yourdomain.com`).
+Tự động đổi Elastic IP mặc định bị tắt (`ENABLE_AUTO_IP_ROTATION=false`) để tránh làm thay đổi địa chỉ ingress của chính API. Chỉ bật khi service nằm sau một ingress ổn định hoặc dùng cơ chế egress phù hợp.
 
-### 2. Điền vào `.env`:
 ```ini
-ENABLE_R2_STORAGE=true
-R2_ACCOUNT_ID=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-R2_ACCESS_KEY_ID=xxxxxxxxxxxxxxxxxxxxxxxx
-R2_SECRET_ACCESS_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-R2_BUCKET_NAME=video-downloader
-R2_PUBLIC_DOMAIN=https://pub-xxxxxxxx.r2.dev
-R2_AUTO_DELETE_LOCAL=true
+API_KEY=mot-chuoi-bi-mat-dai-va-ngau-nhien
+ADMIN_API_KEY=mot-chuoi-quan-tri-khac
 ```
 
-Khi bật `ENABLE_R2_STORAGE=true`:
-- Khi gọi `POST /api/v1/download`, video sau khi tải về VPS sẽ tự động được đẩy lên R2.
-- `download_url` và `r2_url` sẽ trả về link R2 trực tiếp cho client tải.
-- File local trên VPS sẽ được xóa ngay lập tức để giữ VPS luôn nhẹ (`R2_AUTO_DELETE_LOCAL=true`).
+Client có thể gửi một trong hai header sau:
+
+```http
+X-API-Key: <API_KEY>
+Authorization: Bearer <API_KEY>
+```
+
+Endpoint tương thích cũ cũng trả link stream của backend:
+
+```bash
+curl -X POST "http://localhost:8001/api/v1/download" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
+  -d '{"url":"https://www.youtube.com/watch?v=VIDEO_ID"}'
+```
+
+Request download chỉ nhận `url`. Service không lưu hoặc upload file và luôn trả
+`download_url` thuộc backend; URL provider chỉ tồn tại trong token TTL ở Redis.
+
+Các giới hạn vận hành có thể cấu hình trong `.env`:
+
+```ini
+MAX_CONCURRENT_DOWNLOADS=4
+DOWNLOAD_QUEUE_WAIT_SECONDS=30
+MAX_VIDEO_SIZE_MB=1024
+MAX_VIDEO_DURATION_SECONDS=0
+YTDLP_RETRIES=3
+YTDLP_FRAGMENT_RETRIES=3
+PUBLIC_STREAM_RATE_LIMIT_PER_MINUTE=30
+MAX_CONCURRENT_STREAMS=8
+MAX_STREAM_REQUESTS_PER_TOKEN=8
+```
+
+`MAX_VIDEO_DURATION_SECONDS=0` nghĩa là không giới hạn thời lượng. Không truyền `dest_dir` hoặc `custom_filename` qua API; service tự sinh tên file an toàn và không trùng nhau.
+
+### Tải nền bằng Redis/RQ
+
+`POST /api/v1/download` chỉ extract đồng bộ. Với website đông người, có thể dùng job API
+để đưa bước extract vào Redis/RQ:
+
+```bash
+curl -X POST "http://localhost:8001/api/v1/jobs" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
+  -d '{"url":"https://www.youtube.com/watch?v=VIDEO_ID","idempotency_key":"request-123"}'
+```
+
+API trả HTTP 202 cùng `job_id`. Dùng endpoint sau để lấy trạng thái:
+
+```bash
+curl "http://localhost:8001/api/v1/jobs/<job_id>" \
+  -H "X-API-Key: $API_KEY"
+```
+
+TikTok dùng queue/worker `tiktok` riêng, YouTube dùng queue/worker `youtube` riêng.
+Facebook, Douyin và generic dùng worker nhanh chung. Vì vậy một provider chậm không chặn
+toàn bộ nguồn còn lại. Có thể tăng worker bằng:
+
+```bash
+docker compose up -d --scale download-worker-tiktok=3 --scale download-worker-fast=3 --scale download-worker-youtube=2
+```
+
+---
+
+## Provider link tải
+
+Provider mặc định được đăng ký theo thứ tự:
+
+1. `ssstik` chỉ nhận URL TikTok và trả link video trực tiếp.
+2. `tikwm` là fallback API thứ hai cho TikTok.
+3. `yt-dlp` là fallback tổng quát cho TikTok và các nền tảng còn lại.
+
+Có thể thêm một bên tích hợp mới bằng cách kế thừa `BaseLinkProvider` rồi gọi
+`default_link_providers.register(...)`. API contract không đổi khi thay hoặc thêm provider.
+
+```ini
+ENABLE_SSSTIK_PROVIDER=true
+TIKTOK_SSSTIK_API_URL=https://ssstik.io/abc?url=dl
+ENABLE_TIKWM_PROVIDER=true
+TIKTOK_TIKWM_API_URL=https://www.tikwm.com/api/
+TIKTOK_PROVIDER_TIMEOUT_SECONDS=10
+```
 
 ---
 
 ### Test xoay IP thủ công qua cURL:
 ```bash
-curl -X POST "http://localhost:8001/api/v1/rotate-ip?force=true"
+curl -X POST "http://localhost:8001/api/v1/rotate-ip?force=true" \
+  -H "X-API-Key: $ADMIN_API_KEY"
 ```
 Response:
 ```json
@@ -178,5 +379,3 @@ Response:
   "rotation_applied": true
 }
 ```
-
-

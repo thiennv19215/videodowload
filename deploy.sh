@@ -27,10 +27,16 @@ fi
 mkdir -p downloads
 
 # 4. Kiểm tra Docker & Docker Compose
-if command -v docker >/dev/null 2>&1 && command -v docker-compose >/dev/null 2>&1; then
+COMPOSE_CMD=()
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    COMPOSE_CMD=(docker compose)
+elif command -v docker-compose >/dev/null 2>&1; then
+    COMPOSE_CMD=(docker-compose)
+fi
+
+if [ ${#COMPOSE_CMD[@]} -gt 0 ]; then
     echo "[3/5] Phát hiện Docker & Docker Compose -> Triển khai dạng Docker Container..."
-    docker-compose down || true
-    docker-compose up -d --build
+    "${COMPOSE_CMD[@]}" up -d --build --remove-orphans
     echo "✅ Container đã khởi chạy thành công!"
 else
     echo "[3/5] Không dùng Docker -> Cấu hình chạy qua Python Virtual Environment & Systemd..."
@@ -72,8 +78,15 @@ fi
 
 # 5. Kiểm tra Health Check
 echo "[5/5] Đang kiểm tra trạng thái dịch vụ..."
-sleep 3
-if curl -s http://127.0.0.1:8001/health | grep -q "healthy"; then
+HEALTHY=false
+for _ in $(seq 1 30); do
+    if curl --fail --silent --max-time 3 http://127.0.0.1:8001/health | grep -q "healthy"; then
+        HEALTHY=true
+        break
+    fi
+    sleep 2
+done
+if [ "$HEALTHY" = true ]; then
     echo "========================================================="
     echo "🎉 TRIỂN KHAI THÀNH CÔNG!"
     echo "👉 API Swagger Docs: http://$(curl -s https://api.ipify.org):8001/docs"
