@@ -37,6 +37,7 @@ from core.models import (
 )
 from core.rate_limit import RateLimitUnavailableError, public_api_limiter, public_stream_limiter
 from core.security import detect_video_platform
+from core.telegram_bot import telegram_bot
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -290,6 +291,28 @@ def list_channel_items(req: ChannelRequest):
         return extract_channel(req.url, req.limit)
     except ExtractError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.on_event("startup")
+def on_startup():
+    telegram_bot.start()
+
+
+@app.on_event("shutdown")
+def on_shutdown():
+    telegram_bot.stop()
+
+
+@app.post("/v1/telegram/webhook", tags=["Telegram"], summary="Webhook nhận update từ Telegram Bot")
+async def telegram_webhook(request: Request):
+    if not telegram_bot.is_enabled:
+        raise HTTPException(status_code=400, detail="Telegram Bot chưa được cấu hình token")
+    data = await request.json()
+    message = data.get("message")
+    if message:
+        import threading
+        threading.Thread(target=telegram_bot.handle_message, args=(message,), daemon=True).start()
+    return {"ok": True}
 
 
 if __name__ == "__main__":

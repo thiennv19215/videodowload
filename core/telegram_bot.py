@@ -1,0 +1,307 @@
+import html
+import io
+import logging
+import os
+import re
+import threading
+import time
+from typing import Any, Optional
+
+import requests
+
+from core.lightweight_api import (
+    extract_video,
+    open_stream_proxy,
+    validate_public_http_url,
+)
+
+logger = logging.getLogger(__name__)
+
+URL_REGEX = re.compile(
+    r"https?://[^\s<>\"']+",
+    re.IGNORECASE,
+)
+
+
+class TelegramBotService:
+    """Telegram Bot tự động bắt link và gửi video sạch logo về chat."""
+
+    def __init__(self) -> None:
+        self.token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+        self.api_base = f"https://api.telegram.org/bot{self.token}" if self.token else ""
+        self._running = False
+        self._poll_thread: Optional[threading.Thread] = None
+        self._last_offset = 0
+
+    @property
+    def is_enabled(self) -> bool:
+        return bool(self.token)
+
+    def _api_call(self, method: str, data: Optional[dict] = None, files: Optional[dict] = None, timeout: int = 30) -> Optional[dict]:
+        if not self.is_enabled:
+            return None
+        url = f"{self.api_base}/{method}"
+        try:
+            res = requests.post(url, data=data, files=files, timeout=timeout)
+            payload = res.json()
+            if not payload.get("ok"):
+                logger.warning(f"Telegram API {method} error: {payload.get('description')}")
+            return payload
+        except Exception as exc:
+            logger.error(f"Telegram API request to {method} failed: {exc}")
+            return None
+
+    def send_message(self, chat_id: int | str, text: str, parse_mode: str = "HTML", reply_to_message_id: Optional[int] = None, reply_markup: Optional[dict] = None) -> Optional[dict]:
+        data: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": parse_mode,
+        }
+        if reply_to_message_id:
+            data["reply_to_message_id"] = reply_to_message_id
+        if reply_markup:
+            import json
+            data["reply_markup"] = json.dumps(reply_markup)
+        return self._api_call("sendMessage", data=data)
+
+    def send_chat_action(self, chat_id: int | str, action: str = "upload_video") -> None:
+        self._api_call("sendChatAction", data={"chat_id": chat_id, "action": action}, timeout=10)
+
+    def send_video_file(
+        self,
+        chat_id: int | str,
+        video_bytes: bytes,
+        filename: str = "video.mp4",
+        caption: str = "",
+        duration: Optional[int] = None,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
+        reply_to_message_id: Optional[int] = None,
+    ) -> Optional[dict]:
+        data: dict[str, Any] = {
+            "chat_id": chat_id,
+            "caption": caption,
+            "parse_mode": "HTML",
+            "supports_streaming": "true",
+        }
+        if duration:
+            data["duration"] = duration
+        if width and height:
+            data["width"] = width
+            data["height"] = height
+        if reply_to_message_id:
+            data["reply_to_message_id"] = reply_to_message_id
+
+        files = {
+            "video": (filename, io.BytesIO(video_bytes), "video/mp4"),
+        }
+        return self._api_call("sendVideo", data=data, files=files, timeout=120)
+
+    def send_video_url(
+        self,
+        chat_id: int | str,
+        video_url: str,
+        caption: str = "",
+        duration: Optional[int] = None,
+        reply_to_message_id: Optional[int] = None,
+        reply_markup: Optional[dict] = None,
+    ) -> Optional[dict]:
+        data: dict[str, Any] = {
+            "chat_id": chat_id,
+            "video": video_url,
+            "caption": caption,
+            "parse_mode": "HTML",
+            "supports_streaming": "true",
+        }
+        if duration:
+            data["duration"] = duration
+        if reply_to_message_id:
+            data["reply_to_message_id"] = reply_to_message_id
+        if reply_markup:
+            import json
+            data["reply_markup"] = json.dumps(reply_markup)
+        return self._api_call("sendVideo", data=data, timeout=60)
+
+    def handle_message(self, message: dict) -> None:
+        chat_id = message.get("chat", {}).get("id")
+        text = str(message.get("text") or message.get("caption") or "").strip()
+        message_id = message.get("message_id")
+        if not chat_id:
+            return
+
+        if text in ("/start", "/help"):
+            welcome = (
+                "👋 <b>Chào mừng bạn đến với Video Downloader Bot!</b>\n\n"
+                "🚀 Tôi có thể giúp bạn tải video <b>không logo / watermark</b> từ:\n"
+                " • <b>TikTok & TikTok Shop</b>\n"
+                " • <b>Facebook Reels & Video</b>\n"
+                " • <b>YouTube Shorts & Videos</b>\n"
+                " • <b>Douyin (Tiktok Trung Quốc)</b>\n\n"
+                "👉 <b>Cách dùng:</b> Chỉ cần sao chép và gửi trực tiếp link video vào đây!"
+            )
+            self.send_message(chat_id, welcome, reply_to_message_id=message_id)
+            return
+
+        urls = URL_REGEX.findall(text)
+        if not urls:
+            self.send_message(
+                chat_id,
+                "⚠️ Vui lòng gửi một liên kết video hợp lệ (TikTok, Facebook, YouTube, Douyin).",
+                reply_to_message_id=message_id,
+            )
+            return
+
+        target_url = urls[0]
+        self.send_chat_action(chat_id, "upload_video")
+
+        status_msg = self.send_message(
+            chat_id,
+            "⏳ <i>Đang bóc tách dữ liệu và chuẩn bị video...</i>",
+            reply_to_message_id=message_id,
+        )
+        status_msg_id = status_msg.get("result", {}).get("message_id") if status_msg else None
+
+        try:
+            metadata = extract_video(target_url)
+            platform = str(metadata.get("platform") or "video").upper()
+            title = html.escape(str(metadata.get("title") or "Video"))
+            author = html.escape(str(metadata.get("uploader") or metadata.get("author") or "Creator"))
+            duration = int(metadata.get("duration") or 0)
+            download_url = metadata.get("download_url") or metadata.get("stream_url")
+
+            caption = (
+                f"🎬 <b>{title}</b>\n\n"
+                f"👤 <b>Tác giả:</b> {author}\n"
+                f"🌐 <b>Nền tảng:</b> {platform}\n"
+                f"⏱ <b>Thời lượng:</b> {duration}s\n"
+            )
+
+            keyboard = None
+            if download_url:
+                keyboard = {
+                    "inline_keyboard": [
+                        [{"text": "⬇️ Tải file trực tiếp (High Speed)", "url": download_url}],
+                    ]
+                }
+
+            # Thử gửi video qua link trực tiếp trước
+            self.send_chat_action(chat_id, "upload_video")
+            sent = False
+            if download_url:
+                res = self.send_video_url(
+                    chat_id,
+                    video_url=download_url,
+                    caption=caption,
+                    duration=duration,
+                    reply_to_message_id=message_id,
+                    reply_markup=keyboard,
+                )
+                if res and res.get("ok"):
+                    sent = True
+
+            # Nếu send_video_url không được (Telegram không fetch được link CDN), stream và upload trực tiếp buffer
+            if not sent:
+                formats = metadata.get("formats") or []
+                selected_fmt = formats[0] if formats else {}
+                raw_stream_url = selected_fmt.get("url")
+                if raw_stream_url:
+                    headers = selected_fmt.get("http_headers") or {}
+                    status_code, stream_iter, stream_headers, upstream = open_stream_proxy(
+                        raw_stream_url,
+                        custom_headers=headers,
+                    )
+                    content_length = int(stream_headers.get("Content-Length", 0) or 0)
+
+                    # Telegram Bot API cho phép upload video lên tới 50MB
+                    if content_length and content_length <= 50 * 1024 * 1024:
+                        chunks = []
+                        for chunk in stream_iter:
+                            chunks.append(chunk)
+                        video_bytes = b"".join(chunks)
+                        res = self.send_video_file(
+                            chat_id,
+                            video_bytes=video_bytes,
+                            filename=f"{metadata.get('id', 'video')}.mp4",
+                            caption=caption,
+                            duration=duration,
+                            reply_to_message_id=message_id,
+                        )
+                        if res and res.get("ok"):
+                            sent = True
+
+            # Nếu file quá lớn hoặc không gửi được qua telegram, gửi thông tin kèm link tải tốc độ cao
+            if not sent:
+                info_text = (
+                    f"🎬 <b>{title}</b>\n\n"
+                    f"👤 <b>Tác giả:</b> {author}\n"
+                    f"🌐 <b>Nền tảng:</b> {platform}\n"
+                    f"📦 <i>Video đã sẵn sàng, bạn có thể tải về bằng link bên dưới:</i>"
+                )
+                self.send_message(
+                    chat_id,
+                    info_text,
+                    reply_to_message_id=message_id,
+                    reply_markup=keyboard,
+                )
+
+            # Xoá tin nhắn trạng thái
+            if status_msg_id:
+                self._api_call("deleteMessage", data={"chat_id": chat_id, "message_id": status_msg_id})
+
+        except Exception as exc:
+            logger.error(f"Lỗi xử lý video cho Telegram: {exc}", exc_info=True)
+            err_text = f"❌ <b>Không thể tải video:</b> {html.escape(str(exc))}"
+            self.send_message(chat_id, err_text, reply_to_message_id=message_id)
+            if status_msg_id:
+                self._api_call("deleteMessage", data={"chat_id": chat_id, "message_id": status_msg_id})
+
+    def _poll_worker(self) -> None:
+        logger.info("[TelegramBot] Bắt đầu Long Polling loop...")
+        while self._running:
+            try:
+                res = self._api_call(
+                    "getUpdates",
+                    data={"offset": self._last_offset, "timeout": 20},
+                    timeout=30,
+                )
+                if not res or not res.get("ok"):
+                    time.sleep(3)
+                    continue
+
+                updates = res.get("result", [])
+                for update in updates:
+                    update_id = update.get("update_id", 0)
+                    if update_id >= self._last_offset:
+                        self._last_offset = update_id + 1
+
+                    message = update.get("message")
+                    if message:
+                        threading.Thread(
+                            target=self.handle_message,
+                            args=(message,),
+                            daemon=True,
+                        ).start()
+
+            except Exception as exc:
+                logger.error(f"[TelegramBot] Polling exception: {exc}")
+                time.sleep(3)
+
+    def start(self) -> None:
+        if not self.is_enabled:
+            logger.info("[TelegramBot] TELEGRAM_BOT_TOKEN chưa được cấu hình. Bỏ qua khởi động Bot.")
+            return
+
+        if self._running:
+            return
+
+        self._running = True
+        self._poll_thread = threading.Thread(target=self._poll_worker, name="telegram-bot-polling", daemon=True)
+        self._poll_thread.start()
+        logger.info("[TelegramBot] Bot đã được kích hoạt thành công!")
+
+    def stop(self) -> None:
+        self._running = False
+        logger.info("[TelegramBot] Đã dừng Bot.")
+
+
+telegram_bot = TelegramBotService()
