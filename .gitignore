@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.env
+.env
+downloads/
+cookies/
+*.txt
+!requirements.txt
+!.env.example
+.vscode/
+.idea/
+.venv/
+env/
+venv/
