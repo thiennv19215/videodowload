@@ -129,6 +129,8 @@ release='{release_dir}'
 base='{REMOTE_BASE}'
 archive='{remote_archive}'
 previous=$(readlink -f "$base/current" 2>/dev/null || true)
+legacy_dir=$(docker inspect video-downloader-service --format '{{{{ index .Config.Labels "com.docker.compose.project.working_dir" }}}}' 2>/dev/null || true)
+legacy_project=$(docker inspect video-downloader-service --format '{{{{ index .Config.Labels "com.docker.compose.project" }}}}' 2>/dev/null || true)
 test -f "$base/shared/.env" || {{ echo 'Shared .env is missing' >&2; exit 1; }}
 grep -Eq '^CLOUDFLARE_TUNNEL_TOKEN=.+$' "$base/shared/.env" || {{ echo 'CLOUDFLARE_TUNNEL_TOKEN is missing' >&2; exit 1; }}
 chmod 600 "$base/shared/.env"
@@ -137,6 +139,9 @@ ln -sfn "$base/shared/.env" "$release/.env"
 mkdir -p "$base/shared/downloads"
 ln -sfn "$base/shared/downloads" "$release/downloads"
 cd "$release"
+if test -n "$legacy_dir" && test "$legacy_dir" != "$release" && test -f "$legacy_dir/docker-compose.yml"; then
+  (cd "$legacy_dir" && docker compose -p "$legacy_project" down)
+fi
 if docker compose -p video-downloader up -d --build --remove-orphans; then
   for i in $(seq 1 30); do
     if curl --fail --silent --max-time 3 http://127.0.0.1:8001/health >/dev/null; then
@@ -150,9 +155,13 @@ if docker compose -p video-downloader up -d --build --remove-orphans; then
   done
 fi
 docker compose -p video-downloader logs --tail=100 video-downloader || true
+docker compose -p video-downloader down --remove-orphans || true
 if test -n "$previous" && test -f "$previous/docker-compose.yml"; then
   cd "$previous"
   docker compose -p video-downloader up -d --build --remove-orphans || true
+elif test -n "$legacy_dir" && test -f "$legacy_dir/docker-compose.yml"; then
+  cd "$legacy_dir"
+  docker compose -p "$legacy_project" up -d || true
 fi
 exit 1
 """
@@ -162,6 +171,8 @@ exit 1
         ssh_args(private_key_path, public_ip) + [remote_setup],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     print(result.stdout)
     if result.returncode != 0:
