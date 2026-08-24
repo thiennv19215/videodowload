@@ -41,7 +41,10 @@ class ApiContractTests(unittest.TestCase):
         self.assertNotIn("dest_dir", batch_properties)
         self.assertEqual(set(download_properties), {"url", "platform"})
         platform_request = schema["PlatformExtractRequest"]
-        self.assertEqual(set(platform_request["required"]), {"url", "platform"})
+        self.assertEqual(set(platform_request["required"]), {"url"})
+        response_properties = schema["DownloadResponse"]["properties"]
+        self.assertIn("request_id", response_properties)
+        self.assertIn("expires_in", response_properties)
         response_schema = main.app.openapi()["paths"]["/api/v1/download"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
         self.assertEqual(response_schema["$ref"], "#/components/schemas/DownloadResponse")
         format_properties = schema["MediaFormatResponse"]["properties"]
@@ -101,6 +104,51 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json()["detail"]["code"], "platform_mismatch")
         self.assertEqual(response.json()["detail"]["detected_platform"], "facebook")
+
+    def test_canonical_extract_auto_detects_platform_and_returns_request_id(self):
+        client = TestClient(main.app)
+        extracted = {
+            "video_id": "fb-1",
+            "webpage_url": "https://www.facebook.com/share/v/example/",
+            "title": "Demo",
+            "caption": "Demo",
+            "description": "Demo",
+            "content": "Demo",
+            "hashtags": [],
+            "mentions": [],
+            "tags": [],
+            "user": {},
+            "thumbnail": None,
+            "duration": 10,
+            "published_at": None,
+            "source": "facebook",
+            "platform": "facebook",
+            "provider": "yt-dlp",
+            "author": "",
+            "views": None,
+            "engagement": {},
+            "download_url": "https://api.example/api/v1/stream?t=token",
+            "stream_url": "https://api.example/api/v1/stream?t=token",
+            "formats": [],
+        }
+        with patch.dict(
+            os.environ,
+            {"API_KEY": "partner-secret", "LIGHTWEIGHT_TOKEN_TTL_SECONDS": "900"},
+            clear=False,
+        ), patch.object(
+            main, "extract_video", return_value=extracted
+        ) as extract_mock:
+            response = client.post(
+                "/api/v1/extract",
+                headers={"X-API-Key": "partner-secret"},
+                json={"url": "https://www.facebook.com/share/v/example/"},
+            )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["platform"], "facebook")
+        self.assertEqual(payload["request_id"], response.headers["X-Request-ID"])
+        self.assertEqual(payload["expires_in"], 900)
+        self.assertEqual(extract_mock.call_args.kwargs["stream_path"], "/api/v1/stream")
 
     def test_invalid_stream_requests_release_concurrency_slot(self):
         client = TestClient(main.app)

@@ -53,9 +53,9 @@ class DownloadRequest(BaseModel):
 class PlatformExtractRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    platform: Literal["tiktok", "facebook", "youtube", "douyin", "generic"] = Field(
-        ...,
-        description="Nền tảng của URL; backend sẽ từ chối nếu khai báo sai",
+    platform: Optional[Literal["tiktok", "facebook", "youtube", "douyin", "generic"]] = Field(
+        None,
+        description="Hint nền tảng tùy chọn; backend tự nhận diện nếu bỏ trống",
     )
     url: str = Field(..., description="URL video công khai cần bóc metadata và format")
 
@@ -196,6 +196,8 @@ class ExtractResponse(BaseModel):
 
 class DownloadResponse(ExtractResponse):
     success: bool = True
+    request_id: str = ""
+    expires_in: int = Field(default=900, ge=60)
 
 
 class BatchExtractItem(DownloadResponse):

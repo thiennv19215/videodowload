@@ -23,7 +23,7 @@ https://dowload.meohd.io.vn
 API dành cho đối tác sử dụng prefix `/api/v1`. Ví dụ:
 
 ```text
-https://dowload.meohd.io.vn/api/v1/tiktok/download
+https://dowload.meohd.io.vn/api/v1/extract
 ```
 
 Không nên phụ thuộc vào endpoint public không version như `/api/extract`; endpoint này chủ
@@ -55,22 +55,28 @@ cùng header `Retry-After`.
 ### Request
 
 ```http
-POST /api/v1/tiktok/download
+POST /api/v1/extract
 Content-Type: application/json
 X-API-Key: <API_KEY>
 ```
 
 ```json
 {
+  "platform": "tiktok",
   "url": "https://www.tiktok.com/@creator/video/123456789"
 }
 ```
+
+Chỉ `url` là bắt buộc. `platform` là hint tùy chọn; nếu bỏ trống backend tự nhận diện
+từ hostname. Nếu truyền hint sai, API trả `422 platform_mismatch`.
 
 ### Response thành công
 
 ```json
 {
   "success": true,
+  "request_id": "req_example123",
+  "expires_in": 900,
   "video_id": "123456789",
   "webpage_url": "https://www.tiktok.com/@creator/video/123456789",
   "title": "Tiêu đề hoặc caption video",
@@ -130,7 +136,7 @@ X-API-Key: <API_KEY>
 Provider có thể không cung cấp đủ mọi field. Khi đó API trả chuỗi rỗng, danh sách rỗng
 hoặc `null`; client cần xử lý các field tùy chọn.
 
-Route chuẩn theo nền tảng:
+Các alias tiện dụng theo nền tảng:
 
 | Platform | Endpoint |
 |---|---|
@@ -141,8 +147,9 @@ Route chuẩn theo nền tảng:
 | Nền tảng khác | `POST /api/v1/generic/download` |
 
 Nếu platform trên path không khớp hostname URL, API trả `422` với
-`detail.code=platform_mismatch`. Endpoint chung `POST /api/v1/extract` nhận cả
-`platform` và `url`; endpoint cũ `POST /api/v1/download` được giữ để tương thích.
+`detail.code=platform_mismatch`. Contract chính vẫn là `POST /api/v1/extract` để đối tác
+không cần đổi endpoint khi bổ sung nền tảng mới. Endpoint cũ `POST /api/v1/download`
+được giữ để tương thích.
 
 ### Chọn format
 
@@ -345,13 +352,13 @@ Với lỗi validation Pydantic `422`, `detail` là danh sách object. Với pla
 Chạy ở backend Node.js, không đặt API key trong browser:
 
 ```javascript
-const response = await fetch("https://dowload.meohd.io.vn/api/v1/tiktok/download", {
+const response = await fetch("https://dowload.meohd.io.vn/api/v1/extract", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
     "X-API-Key": process.env.GENDOWNLOAD_API_KEY,
   },
-  body: JSON.stringify({ url: sourceUrl }),
+  body: JSON.stringify({ url: sourceUrl, platform: platformHint }),
 });
 
 const data = await response.json();
@@ -387,9 +394,9 @@ base_url = "https://dowload.meohd.io.vn"
 headers = {"X-API-Key": os.environ["GENDOWNLOAD_API_KEY"]}
 
 extract_response = requests.post(
-    f"{base_url}/api/v1/tiktok/download",
+    f"{base_url}/api/v1/extract",
     headers=headers,
-    json={"url": "https://www.tiktok.com/@creator/video/123"},
+    json={"url": "https://www.tiktok.com/@creator/video/123", "platform": "tiktok"},
     timeout=60,
 )
 extract_response.raise_for_status()

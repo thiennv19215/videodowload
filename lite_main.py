@@ -1,5 +1,6 @@
 import os
 import logging
+import secrets
 import time
 from pathlib import Path
 
@@ -41,7 +42,7 @@ safe_access_logger.propagate = False
 app = FastAPI(
     title="Video Downloader Lite API",
     description="API provider-based trả link stream backend, không worker hoặc FFmpeg.",
-    version="1.6.0",
+    version="1.6.1",
 )
 
 cors_origins = [
@@ -55,6 +56,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID", "X-RateLimit-Remaining", "Retry-After"],
 )
 
 
@@ -62,16 +64,20 @@ app.add_middleware(
 async def safe_access_log(request: Request, call_next):
     started = time.monotonic()
     status_code = 500
+    request_id = f"req_{secrets.token_urlsafe(12)}"
+    request.state.request_id = request_id
     try:
         response = await call_next(request)
         status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id
         return response
     finally:
         safe_access_logger.info(
-            "%s path=%s status=%s client_id=public duration_ms=%s",
+            "%s path=%s status=%s client_id=public request_id=%s duration_ms=%s",
             request.method,
             request.url.path,
             status_code,
+            request_id,
             int((time.monotonic() - started) * 1000),
         )
 

@@ -1,5 +1,6 @@
 import os
 import logging
+import secrets
 import time
 from pathlib import Path
 from typing import Literal
@@ -76,7 +77,7 @@ safe_access_logger.propagate = False
 app = FastAPI(
     title="Centralized Video Downloader API",
     description="Dịch vụ extract video đa nền tảng, trả link stream của backend và không lưu media.",
-    version="1.6.0",
+    version="1.6.1",
 )
 
 configured_cors_origins = [
@@ -91,6 +92,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID", "X-RateLimit-Remaining", "Retry-After"],
 )
 
 
@@ -98,17 +100,21 @@ app.add_middleware(
 async def safe_access_log(request: Request, call_next):
     started = time.monotonic()
     status_code = 500
+    request_id = f"req_{secrets.token_urlsafe(12)}"
+    request.state.request_id = request_id
     try:
         response = await call_next(request)
         status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id
         return response
     finally:
         safe_access_logger.info(
-            "%s path=%s status=%s client_id=%s duration_ms=%s",
+            "%s path=%s status=%s client_id=%s request_id=%s duration_ms=%s",
             request.method,
             request.url.path,
             status_code,
             getattr(request.state, "api_client_id", "public"),
+            request_id,
             int((time.monotonic() - started) * 1000),
         )
 
@@ -280,6 +286,15 @@ def _extract_partner_video(url: str, platform: str, request: Request) -> dict:
     try:
         return {
             "success": True,
+            "request_id": getattr(
+                request.state,
+                "request_id",
+                f"req_{secrets.token_urlsafe(12)}",
+            ),
+            "expires_in": max(
+                60,
+                int(os.getenv("LIGHTWEIGHT_TOKEN_TTL_SECONDS", "900")),
+            ),
             **extract_video(
                 url,
                 _public_base_url(request),
@@ -301,7 +316,8 @@ def extract_partner_video(
     request: Request,
     _: ApiPrincipal = Depends(require_api_key),
 ):
-    return _extract_partner_video(req.url, req.platform, request)
+    platform = req.platform or detect_video_platform(req.url)
+    return _extract_partner_video(req.url, platform, request)
 
 
 @app.post(

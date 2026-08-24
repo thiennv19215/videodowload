@@ -149,7 +149,8 @@ nếu health check thất bại, script thử khởi động lại release trư�
 | `/api/extract` | `POST` | Bóc metadata và danh sách format, không tải file về VPS |
 | `/api/stream?t=...` | `GET` | Stream video qua backend, hỗ trợ Range và tên file tải xuống |
 | `/api/channel` | `POST` | Liệt kê video trong channel/playlist/profile bằng flat extraction |
-| `/api/v1/{platform}/download` | `POST` | Contract đối tác theo platform, trả metadata và link stream backend |
+| `/api/v1/{platform}/download` | `POST` | Alias tiện dụng theo platform, trả metadata và link stream backend |
+| `/api/v1/extract` | `POST` | Contract chính; tự nhận diện platform, nhận hint tùy chọn |
 | `/api/v1/stream?t=...` | `GET` | Stream versioned cho đối tác, hỗ trợ Range |
 | `/api/v1/ip-status` | `GET` | Xem chi tiết IP hiện tại và cấu hình xoay IP |
 | `/api/v1/rotate-ip` | `POST` | Kích hoạt đổi Public IP ngay lập tức |
@@ -293,18 +294,19 @@ X-API-Key: <API_KEY>
 Authorization: Bearer <API_KEY>
 ```
 
-Endpoint khuyến nghị cho đối tác đánh dấu platform ngay trên path:
+Endpoint khuyến nghị cho đối tác, chỉ `url` là bắt buộc:
 
 ```bash
-curl -X POST "http://localhost:8001/api/v1/facebook/download" \
+curl -X POST "http://localhost:8001/api/v1/extract" \
   -H "Content-Type: application/json" \
   -H "X-API-Key: $API_KEY" \
-  -d '{"url":"https://www.facebook.com/share/v/VIDEO_ID/"}'
+  -d '{"url":"https://www.facebook.com/share/v/VIDEO_ID/","platform":"facebook"}'
 ```
 
-Các platform hợp lệ: `tiktok`, `facebook`, `youtube`, `douyin`, `generic`. Backend trả
-`422 platform_mismatch` nếu hostname URL không khớp platform trên path. Endpoint
-`/api/v1/download` vẫn được giữ ở trạng thái deprecated để tương thích client cũ.
+`platform` là hint tùy chọn; bỏ trường này để backend tự nhận diện. Các platform hợp lệ:
+`tiktok`, `facebook`, `youtube`, `douyin`, `generic`. Backend trả `422 platform_mismatch`
+nếu hint hoặc platform trên alias path không khớp URL. Các route
+`/api/v1/{platform}/download` là alias tiện dụng; `/api/v1/download` được giữ deprecated.
 
 Request download chỉ nhận `url`. Service không lưu hoặc upload file và luôn trả
 `download_url` thuộc backend; URL provider chỉ tồn tại trong token TTL ở Redis.
@@ -349,7 +351,7 @@ secret, chỉ lưu trong `.env` mode `600` trên VPS và phải rotate nếu b�
 
 ### Tải nền bằng Redis/RQ
 
-`POST /api/v1/{platform}/download` chỉ extract đồng bộ. Với website đông người, có thể dùng job API
+`POST /api/v1/extract` chỉ extract đồng bộ. Với website đông người, có thể dùng job API
 để đưa bước extract vào Redis/RQ:
 
 ```bash
