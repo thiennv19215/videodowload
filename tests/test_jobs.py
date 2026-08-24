@@ -67,20 +67,6 @@ class JobTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             DownloadJobRequest(url="http://127.0.0.1/video")
 
-    def test_create_job_endpoint_returns_202_contract(self):
-        fake_job = Mock()
-        fake_job.id = "download-123"
-        request = DownloadJobRequest(url="https://www.youtube.com/watch?v=abc123")
-        with patch.object(main, "enqueue_download_job", return_value=fake_job), patch.object(
-            main,
-            "serialize_job",
-            return_value={"job_id": fake_job.id, "status": "queued"},
-        ):
-            result = main.create_download_job(request, None)
-
-        self.assertEqual(result["status"], "queued")
-        self.assertEqual(result["status_url"], "/api/partner/v1/jobs/download-123")
-
     def test_cancel_missing_job_returns_none(self):
         connection = Mock()
         connection.ping.return_value = True

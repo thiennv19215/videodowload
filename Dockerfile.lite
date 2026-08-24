@@ -15,10 +15,10 @@ RUN python -m pip install --no-cache-dir --upgrade pip==26.2.1 setuptools==83.0.
 
 COPY --chown=appuser:appuser core ./core
 COPY --chown=appuser:appuser static ./static
-COPY --chown=appuser:appuser lite_main.py .
+COPY --chown=appuser:appuser main.py .
 
 USER appuser
 
 EXPOSE 8001
 
-CMD ["uvicorn", "lite_main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-access-log"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-access-log"]

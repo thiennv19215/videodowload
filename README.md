@@ -149,23 +149,23 @@ nếu health check thất bại, script thử khởi động lại release trư�
 | `/api/extract` | `POST` | Bóc metadata và danh sách format, không tải file về VPS |
 | `/api/stream?t=...` | `GET` | Stream video qua backend, hỗ trợ Range và tên file tải xuống |
 | `/api/channel` | `POST` | Liệt kê video trong channel/playlist/profile bằng flat extraction |
-| `/api/partner/v1/{platform}/download` | `POST` | Alias backend đối tác theo platform |
-| `/api/partner/v1/extract` | `POST` | Contract backend đối tác; tự nhận diện platform |
-| `/api/partner/v1/stream?t=...` | `GET` | Stream token cho đối tác, hỗ trợ Range |
+| `https://api.meohd.io.vn/v1/{platform}/download` | `POST` | Alias backend theo platform |
+| `https://api.meohd.io.vn/v1/extract` | `POST` | Contract backend chính; tự nhận diện platform |
+| `https://api.meohd.io.vn/v1/stream?t=...` | `GET` | Stream token backend, hỗ trợ Range |
 | `/api/v1/ip-status` | `GET` | Xem chi tiết IP hiện tại và cấu hình xoay IP |
 | `/api/v1/rotate-ip` | `POST` | Kích hoạt đổi Public IP ngay lập tức |
-| `/api/v1/download` | `POST` | Alias deprecated cho client đối tác cũ |
-| `/api/partner/v1/channel/videos` | `POST` | Partner API liệt kê video kênh |
-| `/api/partner/v1/batch-download` | `POST` | Partner API extract hàng loạt |
-| `/api/partner/v1/jobs` | `POST` | Partner API tạo job extract nền |
-| `/api/partner/v1/jobs/{job_id}` | `GET/DELETE` | Xem hoặc hủy job đối tác |
+| `/api/v1/download` | `POST` | Alias deprecated cho client backend cũ |
+| `https://api.meohd.io.vn/v1/channel/videos` | `POST` | Backend API liệt kê video kênh |
+| `https://api.meohd.io.vn/v1/batch-download` | `POST` | Backend API extract hàng loạt |
+| `https://api.meohd.io.vn/v1/jobs` | `POST` | Backend API tạo job extract nền |
+| `https://api.meohd.io.vn/v1/jobs/{job_id}` | `GET/DELETE` | Xem hoặc hủy job backend |
 | `/docs` | `GET` | Swagger UI tương tác trực tiếp |
 
 ### API nhẹ tương thích kiểu GenDownload
 
 Các endpoint `/api/extract`, `/api/stream`, `/api/channel` và `/health`
-không yêu cầu API key. Backend đối tác dùng namespace riêng `/api/partner/v1/*` với API key;
-các alias `/api/v1/*` cũ vẫn được giữ trong giai đoạn chuyển đổi.
+không yêu cầu API key. Backend khác gọi hostname riêng `api.meohd.io.vn` với prefix `/v1`
+và API key; các alias cũ vẫn được giữ trong giai đoạn chuyển đổi.
 
 ```bash
 curl -X POST "http://localhost:8001/api/extract" \
@@ -276,9 +276,9 @@ và stream qua cùng process; không dùng Lite nếu cần các endpoint quản
 
 ## Xác thực API
 
-Các endpoint `/api/partner/v1/*` (trừ URL stream có token) và `/files/*` yêu cầu API key.
+Các endpoint `https://api.meohd.io.vn/v1/*` (trừ URL stream có token) và `/files/*` yêu cầu API key.
 Endpoint quản trị IP dùng khóa admin riêng.
-Có thể cấu hình nhiều khóa đối tác bằng `PARTNER_API_KEYS_JSON`; quota được tính riêng theo
+Có thể cấu hình nhiều khóa backend bằng `BACKEND_API_KEYS_JSON`; quota được tính riêng theo
 `client_id` và lưu trong Redis. `API_KEY` vẫn hoạt động như client `default` để tương thích cũ.
 
 Tự động đổi Elastic IP mặc định bị tắt (`ENABLE_AUTO_IP_ROTATION=false`) để tránh làm thay đổi địa chỉ ingress của chính API. Chỉ bật khi service nằm sau một ingress ổn định hoặc dùng cơ chế egress phù hợp.
@@ -298,7 +298,7 @@ Authorization: Bearer <API_KEY>
 Endpoint khuyến nghị cho đối tác, chỉ `url` là bắt buộc:
 
 ```bash
-curl -X POST "http://localhost:8001/api/partner/v1/extract" \
+curl -X POST "https://api.meohd.io.vn/v1/extract" \
   -H "Content-Type: application/json" \
   -H "X-API-Key: $API_KEY" \
   -d '{"url":"https://www.facebook.com/share/v/VIDEO_ID/","platform":"facebook"}'
@@ -307,7 +307,7 @@ curl -X POST "http://localhost:8001/api/partner/v1/extract" \
 `platform` là hint tùy chọn; bỏ trường này để backend tự nhận diện. Các platform hợp lệ:
 `tiktok`, `facebook`, `youtube`, `douyin`, `generic`. Backend trả `422 platform_mismatch`
 nếu hint hoặc platform trên alias path không khớp URL. Các route
-`/api/partner/v1/{platform}/download` là alias tiện dụng. Các route `/api/v1/*` cũ được
+`/v1/{platform}/download` trên API hostname là alias tiện dụng. Các route cũ được
 giữ deprecated trong giai đoạn chuyển đổi.
 
 Request download chỉ nhận `url`. Service không lưu hoặc upload file và luôn trả
@@ -339,6 +339,7 @@ Production chạy `cloudflared` cùng Docker network với API. Cổng `8001` ch
 
 ```ini
 PUBLIC_BASE_URL=https://dowload.meohd.io.vn
+BACKEND_API_BASE_URL=https://api.meohd.io.vn
 CLOUDFLARE_TUNNEL_TOKEN=<tunnel-token>
 ```
 
@@ -353,11 +354,11 @@ secret, chỉ lưu trong `.env` mode `600` trên VPS và phải rotate nếu b�
 
 ### Tải nền bằng Redis/RQ
 
-`POST /api/partner/v1/extract` chỉ extract đồng bộ. Với website đông người, có thể dùng job API
+`POST https://api.meohd.io.vn/v1/extract` chỉ extract đồng bộ. Với tải nền, dùng job API
 để đưa bước extract vào Redis/RQ:
 
 ```bash
-curl -X POST "http://localhost:8001/api/partner/v1/jobs" \
+curl -X POST "https://api.meohd.io.vn/v1/jobs" \
   -H "Content-Type: application/json" \
   -H "X-API-Key: $API_KEY" \
   -d '{"url":"https://www.youtube.com/watch?v=VIDEO_ID","idempotency_key":"request-123"}'
@@ -366,7 +367,7 @@ curl -X POST "http://localhost:8001/api/partner/v1/jobs" \
 API trả HTTP 202 cùng `job_id`. Dùng endpoint sau để lấy trạng thái:
 
 ```bash
-curl "http://localhost:8001/api/partner/v1/jobs/<job_id>" \
+curl "https://api.meohd.io.vn/v1/jobs/<job_id>" \
   -H "X-API-Key: $API_KEY"
 ```
 

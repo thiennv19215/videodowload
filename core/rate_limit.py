@@ -117,13 +117,17 @@ public_stream_limiter = DistributedFixedWindowRateLimiter(
     30,
     "public-stream",
 )
-partner_api_limiter = DistributedFixedWindowRateLimiter(
-    "PARTNER_RATE_LIMIT_PER_MINUTE",
-    120,
-    "partner-api",
+backend_api_limiter = DistributedFixedWindowRateLimiter(
+    "BACKEND_RATE_LIMIT_PER_MINUTE",
+    int(os.getenv("PARTNER_RATE_LIMIT_PER_MINUTE", "120")),
+    "backend-api",
 )
-partner_batch_limiter = DistributedFixedWindowRateLimiter(
-    "PARTNER_BATCH_RATE_LIMIT_PER_MINUTE",
-    10,
-    "partner-batch",
+backend_batch_limiter = DistributedFixedWindowRateLimiter(
+    "BACKEND_BATCH_RATE_LIMIT_PER_MINUTE",
+    int(os.getenv("PARTNER_BATCH_RATE_LIMIT_PER_MINUTE", "10")),
+    "backend-batch",
 )
+
+# Alias tương thích source code cũ.
+partner_api_limiter = backend_api_limiter
+partner_batch_limiter = backend_batch_limiter

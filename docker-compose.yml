@@ -1,6 +1,6 @@
 services:
   video-downloader:
-    image: video-downloader-service:1.7.0
+    image: video-downloader-service:1.8.0
     build:
       context: .
       dockerfile: Dockerfile
@@ -104,95 +104,6 @@ services:
       timeout: 3s
       retries: 5
 
-  download-worker-fast:
-    image: video-downloader-service:1.7.0
-    restart: unless-stopped
-    init: true
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    tmpfs:
-      - /tmp:size=128m,mode=1777
-    mem_limit: 512m
-    cpus: 0.75
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    command: ["rq", "worker", "--url", "redis://redis:6379/0", "--with-scheduler", "--dequeue-strategy", "round_robin", "facebook", "douyin", "generic"]
-    env_file:
-      - .env
-    environment:
-      - DOWNLOAD_DIR=/app/downloads
-      - REDIS_URL=redis://redis:6379/0
-      - TOKEN_STORE_REDIS_REQUIRED=true
-    volumes:
-      - ./downloads:/app/downloads
-    depends_on:
-      redis:
-        condition: service_healthy
-
-  download-worker-tiktok:
-    image: video-downloader-service:1.7.0
-    restart: unless-stopped
-    init: true
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    tmpfs:
-      - /tmp:size=128m,mode=1777
-    mem_limit: 512m
-    cpus: 0.75
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    command: ["rq", "worker", "--url", "redis://redis:6379/0", "--with-scheduler", "tiktok"]
-    env_file:
-      - .env
-    environment:
-      - REDIS_URL=redis://redis:6379/0
-      - TOKEN_STORE_REDIS_REQUIRED=true
-    depends_on:
-      redis:
-        condition: service_healthy
-
-  download-worker-youtube:
-    image: video-downloader-service:1.7.0
-    restart: unless-stopped
-    init: true
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    tmpfs:
-      - /tmp:size=128m,mode=1777
-    mem_limit: 512m
-    cpus: 0.75
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    command: ["rq", "worker", "--url", "redis://redis:6379/0", "--with-scheduler", "youtube"]
-    env_file:
-      - .env
-    environment:
-      - DOWNLOAD_DIR=/app/downloads
-      - REDIS_URL=redis://redis:6379/0
-      - TOKEN_STORE_REDIS_REQUIRED=true
-    volumes:
-      - ./downloads:/app/downloads
-    depends_on:
-      redis:
-        condition: service_healthy
-
 volumes:
   redis-data:
+
