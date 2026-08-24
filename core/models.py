@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from dataclasses import dataclass, field
 
 
@@ -37,6 +37,27 @@ class DownloadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: str = Field(..., description="Đường link video (TikTok, Douyin, Facebook Reels/Watch, YouTube, v.v.)")
+    platform: Optional[Literal["tiktok", "facebook", "youtube", "douyin", "generic"]] = Field(
+        None,
+        description="Nền tảng dự kiến; bỏ trống chỉ để tương thích client cũ",
+    )
+
+    @field_validator("url")
+    @classmethod
+    def validate_url_shape(cls, value: str) -> str:
+        from core.security import validate_public_http_url
+
+        return validate_public_http_url(value, resolve_dns=False)
+
+
+class PlatformExtractRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    platform: Literal["tiktok", "facebook", "youtube", "douyin", "generic"] = Field(
+        ...,
+        description="Nền tảng của URL; backend sẽ từ chối nếu khai báo sai",
+    )
+    url: str = Field(..., description="URL video công khai cần bóc metadata và format")
 
     @field_validator("url")
     @classmethod
@@ -163,6 +184,7 @@ class ExtractResponse(BaseModel):
     duration: Optional[int] = None
     published_at: Optional[str] = None
     source: str
+    platform: Literal["tiktok", "facebook", "youtube", "douyin", "generic"]
     provider: str
     author: str = ""
     views: Optional[int] = None

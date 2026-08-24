@@ -41,7 +41,7 @@ safe_access_logger.propagate = False
 app = FastAPI(
     title="Video Downloader Lite API",
     description="API provider-based trả link stream backend, không worker hoặc FFmpeg.",
-    version="1.5.0",
+    version="1.6.0",
 )
 
 cors_origins = [
@@ -78,10 +78,14 @@ async def safe_access_log(request: Request, call_next):
 
 @app.middleware("http")
 async def limit_public_extract_requests(request: Request, call_next):
-    limited_paths = {"/api/extract", "/api/channel", "/api/stream"}
+    limited_paths = {"/api/extract", "/api/channel", "/api/stream", "/api/v1/stream"}
     if request.url.path in limited_paths:
         client_host = request.client.host if request.client else "unknown"
-        limiter = public_stream_limiter if request.url.path == "/api/stream" else public_api_limiter
+        limiter = (
+            public_stream_limiter
+            if request.url.path in {"/api/stream", "/api/v1/stream"}
+            else public_api_limiter
+        )
         try:
             allowed, remaining, retry_after = limiter.check(client_host)
         except RateLimitUnavailableError as exc:
@@ -130,7 +134,8 @@ def extract_download_options(req: ExtractRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/stream")
+@app.get("/api/stream", deprecated=True)
+@app.get("/api/v1/stream")
 def stream_resolved_format(
     t: str,
     range_header: str | None = Header(None, alias="Range"),

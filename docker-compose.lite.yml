@@ -1,6 +1,6 @@
 services:
   video-downloader-lite:
-    image: video-downloader-service-lite:1.5.0
+    image: video-downloader-service-lite:1.6.0
     build:
       context: .
       dockerfile: Dockerfile.lite

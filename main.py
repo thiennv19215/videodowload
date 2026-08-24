@@ -2,6 +2,7 @@ import os
 import logging
 import time
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
@@ -17,6 +18,7 @@ from core.models import (
     BatchDownloadRequest,
     DownloadJobRequest,
     ExtractRequest,
+    PlatformExtractRequest,
     ChannelRequest,
     ExtractResponse,
     DownloadResponse,
@@ -24,6 +26,7 @@ from core.models import (
     JobStatusResponse,
 )
 from core.registry import default_downloader
+from core.security import detect_video_platform
 from core.auth import ApiPrincipal, require_admin_api_key, require_api_key
 from core.jobs import (
     QUEUE_NAMES,
@@ -73,7 +76,7 @@ safe_access_logger.propagate = False
 app = FastAPI(
     title="Centralized Video Downloader API",
     description="Dịch vụ extract video đa nền tảng, trả link stream của backend và không lưu media.",
-    version="1.5.0",
+    version="1.6.0",
 )
 
 configured_cors_origins = [
@@ -112,10 +115,14 @@ async def safe_access_log(request: Request, call_next):
 
 @app.middleware("http")
 async def limit_public_extract_requests(request: Request, call_next):
-    limited_paths = {"/api/extract", "/api/channel", "/api/stream"}
+    limited_paths = {"/api/extract", "/api/channel", "/api/stream", "/api/v1/stream"}
     if request.url.path in limited_paths:
         client_host = request.client.host if request.client else "unknown"
-        limiter = public_stream_limiter if request.url.path == "/api/stream" else public_api_limiter
+        limiter = (
+            public_stream_limiter
+            if request.url.path in {"/api/stream", "/api/v1/stream"}
+            else public_api_limiter
+        )
         try:
             allowed, remaining, retry_after = limiter.check(client_host)
         except RateLimitUnavailableError as exc:
@@ -217,7 +224,8 @@ def extract_download_options(req: ExtractRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/stream")
+@app.get("/api/stream", deprecated=True, tags=["Compatibility"])
+@app.get("/api/v1/stream", tags=["Partner API"])
 def stream_resolved_format(
     t: str,
     range_header: str | None = Header(None, alias="Range"),
@@ -252,6 +260,65 @@ def stream_resolved_format(
     )
 
 
+def _validate_requested_platform(url: str, requested_platform: str) -> str:
+    detected = detect_video_platform(url)
+    if requested_platform != detected:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "platform_mismatch",
+                "requested_platform": requested_platform,
+                "detected_platform": detected,
+                "message": "Platform khai báo không khớp với hostname của URL",
+            },
+        )
+    return detected
+
+
+def _extract_partner_video(url: str, platform: str, request: Request) -> dict:
+    _validate_requested_platform(url, platform)
+    try:
+        return {
+            "success": True,
+            **extract_video(
+                url,
+                _public_base_url(request),
+                stream_path="/api/v1/stream",
+            ),
+        }
+    except ExtractError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/extract",
+    response_model=DownloadResponse,
+    tags=["Partner API"],
+    summary="Extract video theo nền tảng",
+)
+def extract_partner_video(
+    req: PlatformExtractRequest,
+    request: Request,
+    _: ApiPrincipal = Depends(require_api_key),
+):
+    return _extract_partner_video(req.url, req.platform, request)
+
+
+@app.post(
+    "/api/v1/{platform}/download",
+    response_model=DownloadResponse,
+    tags=["Partner API"],
+    summary="Lấy link tải theo nền tảng",
+)
+def download_video_by_platform(
+    platform: Literal["tiktok", "facebook", "youtube", "douyin", "generic"],
+    req: ExtractRequest,
+    request: Request,
+    _: ApiPrincipal = Depends(require_api_key),
+):
+    return _extract_partner_video(req.url, platform, request)
+
+
 @app.post("/api/channel")
 def list_channel_items(req: ChannelRequest):
     """Liệt kê channel/playlist/profile bằng flat extraction, không tải video."""
@@ -284,7 +351,12 @@ def trigger_rotate_ip(
     return result
 
 
-@app.post("/api/v1/download", response_model=DownloadResponse)
+@app.post(
+    "/api/v1/download",
+    response_model=DownloadResponse,
+    deprecated=True,
+    tags=["Compatibility"],
+)
 def download_single_video(
     req: DownloadRequest,
     request: Request,
@@ -294,10 +366,8 @@ def download_single_video(
     Endpoint tích hợp: bóc metadata và trả link stream của backend.
     Không tải trước, lưu file hoặc ghép FFmpeg.
     """
-    try:
-        return {"success": True, **extract_video(req.url, _public_base_url(request))}
-    except ExtractError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    platform = req.platform or detect_video_platform(req.url)
+    return _extract_partner_video(req.url, platform, request)
 
 
 @app.post(
@@ -417,6 +487,7 @@ def download_batch_videos(
         urls=req.urls,
         max_workers=req.max_workers,
         base_url=_public_base_url(request),
+        stream_path="/api/v1/stream",
     )
 
 

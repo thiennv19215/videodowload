@@ -102,7 +102,7 @@ class LightweightApiTests(unittest.TestCase):
         peak = 0
         lock = threading.Lock()
 
-        def fake_extract(url, base_url):
+        def fake_extract(url, base_url, stream_path="/api/stream"):
             nonlocal active, peak
             with lock:
                 active += 1

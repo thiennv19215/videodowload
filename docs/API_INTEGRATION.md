@@ -23,7 +23,7 @@ https://dowload.meohd.io.vn
 API dành cho đối tác sử dụng prefix `/api/v1`. Ví dụ:
 
 ```text
-https://dowload.meohd.io.vn/api/v1/download
+https://dowload.meohd.io.vn/api/v1/tiktok/download
 ```
 
 Không nên phụ thuộc vào endpoint public không version như `/api/extract`; endpoint này chủ
@@ -31,7 +31,9 @@ yếu phục vụ frontend GenDownload.
 
 ## 3. Xác thực
 
-Tất cả endpoint `/api/v1/*` yêu cầu API key riêng cho từng đối tác. Sử dụng một trong hai header:
+Các endpoint extract/job/batch dưới `/api/v1/*` yêu cầu API key riêng cho từng đối tác.
+Riêng `GET /api/v1/stream?t=...` dùng token tải ngắn hạn nằm trong URL response và không
+yêu cầu gửi lại API key. Sử dụng một trong hai header sau khi gọi endpoint extract:
 
 ```http
 X-API-Key: <API_KEY>
@@ -53,7 +55,7 @@ cùng header `Retry-After`.
 ### Request
 
 ```http
-POST /api/v1/download
+POST /api/v1/tiktok/download
 Content-Type: application/json
 X-API-Key: <API_KEY>
 ```
@@ -94,6 +96,7 @@ X-API-Key: <API_KEY>
   "duration": 15,
   "published_at": "2026-08-24T10:00:00Z",
   "source": "tiktok",
+  "platform": "tiktok",
   "provider": "tikwm",
   "author": "Creator Name",
   "views": 10000,
@@ -105,16 +108,16 @@ X-API-Key: <API_KEY>
     "favorites": 30,
     "downloads": 5
   },
-  "download_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
-  "stream_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
+  "download_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
+  "stream_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
   "formats": [
     {
       "label": "720p",
       "type": "video",
       "ext": "mp4",
       "filesize": 975031,
-      "download_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
-      "stream_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
+      "download_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
+      "stream_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
       "format_id": "tikwm-hd",
       "height": 720,
       "has_video": true,
@@ -126,6 +129,20 @@ X-API-Key: <API_KEY>
 
 Provider có thể không cung cấp đủ mọi field. Khi đó API trả chuỗi rỗng, danh sách rỗng
 hoặc `null`; client cần xử lý các field tùy chọn.
+
+Route chuẩn theo nền tảng:
+
+| Platform | Endpoint |
+|---|---|
+| TikTok | `POST /api/v1/tiktok/download` |
+| Facebook | `POST /api/v1/facebook/download` |
+| YouTube | `POST /api/v1/youtube/download` |
+| Douyin | `POST /api/v1/douyin/download` |
+| Nền tảng khác | `POST /api/v1/generic/download` |
+
+Nếu platform trên path không khớp hostname URL, API trả `422` với
+`detail.code=platform_mismatch`. Endpoint chung `POST /api/v1/extract` nhận cả
+`platform` và `url`; endpoint cũ `POST /api/v1/download` được giữ để tương thích.
 
 ### Chọn format
 
@@ -174,7 +191,7 @@ Giới hạn:
       "source_url": "https://www.tiktok.com/@creator/video/123",
       "video_id": "123",
       "title": "Video title",
-      "download_url": "https://dowload.meohd.io.vn/api/stream?t=TOKEN",
+      "download_url": "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN",
       "formats": []
     }
   ],
@@ -256,11 +273,11 @@ Job đang chạy có thể không hủy được và API sẽ trả `409`.
 `download_url` là bearer URL ngắn hạn. Request tải không cần gửi lại API key:
 
 ```http
-GET /api/stream?t=TOKEN
+GET /api/v1/stream?t=TOKEN
 ```
 
 ```bash
-curl -L "https://dowload.meohd.io.vn/api/stream?t=TOKEN" --output video.mp4
+curl -L "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN" --output video.mp4
 ```
 
 Các response header quan trọng:
@@ -278,7 +295,7 @@ Cache-Control: private, no-store
 ```bash
 curl -L \
   -H "Range: bytes=0-1048575" \
-  "https://dowload.meohd.io.vn/api/stream?t=TOKEN" \
+  "https://dowload.meohd.io.vn/api/v1/stream?t=TOKEN" \
   --output first-megabyte.bin
 ```
 
@@ -320,14 +337,15 @@ Error response thông thường:
 }
 ```
 
-Với lỗi validation `422`, `detail` là danh sách object.
+Với lỗi validation Pydantic `422`, `detail` là danh sách object. Với platform không khớp,
+`detail` là object có `code`, `requested_platform` và `detected_platform`.
 
 ## 9. Ví dụ JavaScript/TypeScript
 
 Chạy ở backend Node.js, không đặt API key trong browser:
 
 ```javascript
-const response = await fetch("https://dowload.meohd.io.vn/api/v1/download", {
+const response = await fetch("https://dowload.meohd.io.vn/api/v1/tiktok/download", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
@@ -369,7 +387,7 @@ base_url = "https://dowload.meohd.io.vn"
 headers = {"X-API-Key": os.environ["GENDOWNLOAD_API_KEY"]}
 
 extract_response = requests.post(
-    f"{base_url}/api/v1/download",
+    f"{base_url}/api/v1/tiktok/download",
     headers=headers,
     json={"url": "https://www.tiktok.com/@creator/video/123"},
     timeout=60,

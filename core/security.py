@@ -26,6 +26,19 @@ VIDEO_HOSTS = TIKTOK_HOSTS + DOUYIN_HOSTS + FACEBOOK_HOSTS + YOUTUBE_HOSTS
 BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain"}
 
 
+def detect_video_platform(value: str) -> str:
+    """Nhận diện platform từ hostname để kiểm tra contract trước khi gọi provider."""
+    for platform, hosts in (
+        ("tiktok", TIKTOK_HOSTS),
+        ("douyin", DOUYIN_HOSTS),
+        ("facebook", FACEBOOK_HOSTS),
+        ("youtube", YOUTUBE_HOSTS),
+    ):
+        if url_matches_hosts(value, hosts):
+            return platform
+    return "generic"
+
+
 def _host_matches(hostname: str, allowed_hosts: Iterable[str]) -> bool:
     host = (hostname or "").lower().rstrip(".")
     return any(host == allowed or host.endswith(f".{allowed}") for allowed in allowed_hosts)

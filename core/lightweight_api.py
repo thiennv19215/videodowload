@@ -34,7 +34,11 @@ except ImportError:  # Lite image intentionally runs without Redis.
 
 from core.http_download import DownloadTooLargeError, max_download_bytes
 from core.link_providers import LinkProviderError, default_link_providers
-from core.security import PublicNetworkRedirectHandler, validate_public_http_url
+from core.security import (
+    PublicNetworkRedirectHandler,
+    detect_video_platform,
+    validate_public_http_url,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -490,7 +494,7 @@ def _format_kind(item: dict) -> Optional[str]:
     return None
 
 
-def _clean_formats(info: dict, base_url: str) -> list[dict]:
+def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
     raw_formats = list(info.get("formats") or [])
     if not raw_formats and info.get("url"):
         raw_formats = [info]
@@ -576,8 +580,8 @@ def _clean_formats(info: dict, base_url: str) -> list[dict]:
                 "filesize": _number(item.get("filesize"))
                 or _number(item.get("filesize_approx")),
                 # Frontend chỉ nhận URL của backend; URL CDN gốc nằm trong token TTL.
-                "download_url": f"{base_url}/api/stream?t={quote(token)}",
-                "stream_url": f"{base_url}/api/stream?t={quote(token)}",
+                "download_url": f"{base_url}{stream_path}?t={quote(token)}",
+                "stream_url": f"{base_url}{stream_path}?t={quote(token)}",
                 "format_id": str(item.get("format_id") or ""),
                 "height": height,
                 "has_video": kind in {"combined", "video_only"},
@@ -587,11 +591,17 @@ def _clean_formats(info: dict, base_url: str) -> list[dict]:
     return formats
 
 
-def extract_video(url: str, base_url: str) -> dict:
+def extract_video(
+    url: str,
+    base_url: str,
+    stream_path: str = "/api/stream",
+) -> dict:
     info = _extract_raw(url)
     if info.get("_type") in {"playlist", "multi_video"}:
         raise ExtractError("URL này là channel/playlist; hãy dùng /api/channel")
-    formats = _clean_formats(info, base_url.rstrip("/"))
+    if not stream_path.startswith("/"):
+        raise ExtractError("Đường dẫn stream nội bộ không hợp lệ")
+    formats = _clean_formats(info, base_url.rstrip("/"), stream_path)
     primary = next(
         (item for item in formats if item["has_video"] and item["has_audio"]),
         next((item for item in formats if item["has_video"]), None),
@@ -618,6 +628,7 @@ def extract_video(url: str, base_url: str) -> dict:
         "duration": _number(info.get("duration")),
         "published_at": _published_at(info),
         "source": str(info.get("extractor_key") or info.get("extractor") or "generic").lower(),
+        "platform": detect_video_platform(url),
         "provider": str(info.get("_link_provider") or "yt-dlp"),
         "author": user["display_name"],
         "views": _number(info.get("view_count")),
@@ -639,14 +650,19 @@ def extract_video(url: str, base_url: str) -> dict:
     }
 
 
-def extract_batch(urls: list[str], max_workers: int, base_url: str) -> dict:
+def extract_batch(
+    urls: list[str],
+    max_workers: int,
+    base_url: str,
+    stream_path: str = "/api/stream",
+) -> dict:
     """Bóc link nhiều URL song song; không tải, ghi file hoặc upload storage."""
     clean_urls = list(dict.fromkeys(str(url).strip() for url in urls if str(url).strip()))
     downloaded: list[dict] = []
     failed: list[dict] = []
 
     def _task(item_url: str) -> tuple[str, dict]:
-        return item_url, extract_video(item_url, base_url)
+        return item_url, extract_video(item_url, base_url, stream_path=stream_path)
 
     workers = max(1, min(int(max_workers), 10, len(clean_urls)))
     remaining_urls = iter(clean_urls)

@@ -17,6 +17,13 @@ def download_video_job(
     public_base_url: str = "",
 ) -> dict:
     _set_job_stage("extracting")
-    result = {"success": True, **extract_video(url, public_base_url.rstrip("/"))}
+    result = {
+        "success": True,
+        **extract_video(
+            url,
+            public_base_url.rstrip("/"),
+            stream_path="/api/v1/stream",
+        ),
+    }
     _set_job_stage("completed")
     return result
