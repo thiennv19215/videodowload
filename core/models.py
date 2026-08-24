@@ -38,6 +38,8 @@ class DownloadRequest(BaseModel):
     dest_dir: Optional[str] = Field(None, description="Thư mục lưu video tùy chọn")
     custom_filename: Optional[str] = Field(None, description="Tên file tùy chỉnh")
     prefer_single_file: bool = Field(False, description="Ưu tiên tải video trực tiếp 1 file")
+    upload_to_r2: Optional[bool] = Field(None, description="Tự động upload lên Cloudflare R2 sau khi tải (nếu None sẽ theo cấu hình ENABLE_R2_STORAGE)")
+    delete_local_after_upload: Optional[bool] = Field(None, description="Xóa file trên server sau khi upload R2 thành công")
 
 
 class ChannelVideosRequest(BaseModel):
@@ -49,3 +51,6 @@ class BatchDownloadRequest(BaseModel):
     urls: List[str] = Field(..., description="Danh sách các link video cần tải")
     dest_dir: Optional[str] = Field(None, description="Thư mục lưu video")
     max_workers: int = Field(3, ge=1, le=10, description="Số luồng tải song song")
+    upload_to_r2: Optional[bool] = Field(None, description="Tự động upload tất cả lên Cloudflare R2 sau khi tải")
+    delete_local_after_upload: Optional[bool] = Field(None, description="Xóa file local sau khi upload R2")
+

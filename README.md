@@ -125,13 +125,42 @@ docker-compose up -d --build
 
 | Endpoint | Method | Chức năng |
 | :--- | :--- | :--- |
-| `/health` | `GET` | Kiểm tra trạng thái server & Public IP hiện tại |
+| `/health` | `GET` | Kiểm tra trạng thái server, Public IP & Cloudflare R2 |
 | `/api/v1/ip-status` | `GET` | Xem chi tiết IP hiện tại và cấu hình xoay IP |
+| `/api/v1/storage/status`| `GET` | Xem trạng thái cấu hình Cloudflare R2 Storage |
 | `/api/v1/rotate-ip` | `POST` | Kích hoạt đổi Public IP ngay lập tức |
-| `/api/v1/download` | `POST` | Tải 1 video đơn lẻ (No-watermark) |
+| `/api/v1/download` | `POST` | Tải 1 video đơn lẻ (Hỗ trợ upload R2 & xóa local) |
 | `/api/v1/channel/videos` | `POST` | Cào danh sách video từ kênh Profile |
-| `/api/v1/batch-download` | `POST` | Tải hàng loạt đa luồng |
+| `/api/v1/batch-download` | `POST` | Tải hàng loạt đa luồng (Hỗ trợ upload R2) |
 | `/docs` | `GET` | Swagger UI tương tác trực tiếp |
+
+---
+
+## ☁️ CẤU HÌNH CLOUDFLARE R2 (TỰ ĐỘNG UPLOAD VIDEO)
+
+Tích hợp Cloudflare R2 giúp dịch vụ lưu trữ video không giới hạn, **miễn phí 100% băng thông tải ra (Egress)** và tự động dọn dẹp ổ cứng VPS.
+
+### 1. Lấy thông tin kết nối từ Cloudflare:
+1. Vào **Cloudflare Dashboard** $\rightarrow$ **R2 Object Storage** $\rightarrow$ **Create bucket** (ví dụ: `video-downloader`).
+2. Vào **Manage R2 API Tokens** $\rightarrow$ **Create API Token** (chọn quyền `Object Read & Write`).
+3. Copy **Account ID**, **Access Key ID**, **Secret Access Key**.
+4. Vào bucket vừa tạo $\rightarrow$ **Settings** $\rightarrow$ **Public Access** $\rightarrow$ Bật `R2.dev subdomain` hoặc gán **Custom Domain** (ví dụ: `https://pub-xxxx.r2.dev` hoặc `https://cdn.yourdomain.com`).
+
+### 2. Điền vào `.env`:
+```ini
+ENABLE_R2_STORAGE=true
+R2_ACCOUNT_ID=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+R2_ACCESS_KEY_ID=xxxxxxxxxxxxxxxxxxxxxxxx
+R2_SECRET_ACCESS_KEY=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+R2_BUCKET_NAME=video-downloader
+R2_PUBLIC_DOMAIN=https://pub-xxxxxxxx.r2.dev
+R2_AUTO_DELETE_LOCAL=true
+```
+
+Khi bật `ENABLE_R2_STORAGE=true`:
+- Khi gọi `POST /api/v1/download`, video sau khi tải về VPS sẽ tự động được đẩy lên R2.
+- `download_url` và `r2_url` sẽ trả về link R2 trực tiếp cho client tải.
+- File local trên VPS sẽ được xóa ngay lập tức để giữ VPS luôn nhẹ (`R2_AUTO_DELETE_LOCAL=true`).
 
 ---
 
@@ -149,4 +178,5 @@ Response:
   "rotation_applied": true
 }
 ```
+
 
