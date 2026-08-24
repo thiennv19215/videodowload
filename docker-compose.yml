@@ -75,13 +75,8 @@ services:
     read_only: true
     security_opt:
       - no-new-privileges:true
-    cap_drop:
-      - ALL
-    # Redis entrypoint hạ quyền từ root xuống user redis và cần các capability này.
-    cap_add:
-      - CHOWN
-      - SETGID
-      - SETUID
+    # Redis entrypoint cần tự sửa quyền AOF volume rồi hạ UID; không drop Linux
+    # capabilities ở service này. Redis vẫn bị cô lập trong Docker network.
     tmpfs:
       - /tmp:size=32m,mode=1777
     mem_limit: 256m
