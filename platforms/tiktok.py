@@ -25,7 +25,6 @@ from core.ytdlp_runner import (
     format_attempts,
     run_ytdlp_download,
 )
-from core.ip_rotator import is_ip_blocking_error, rotate_vps_elastic_ip
 
 
 class TikTokDownloader(BaseDownloader):
@@ -262,20 +261,6 @@ class TikTokDownloader(BaseDownloader):
                     )
         except Exception as exc:
             failure_signals.append(exc)
-
-        # ==========================================
-        # 4. Tầng 4: Xoay IP AWS & Retry 1 lần
-        # ==========================================
-        if auto_rotate_enabled and any(is_ip_blocking_error(err) for err in failure_signals):
-            rot_res = rotate_vps_elastic_ip()
-            if rot_res.get("success") or rot_res.get("rotation_applied"):
-                return self.download(
-                    url,
-                    dest_dir=dest_dir,
-                    custom_filename=custom_filename,
-                    prefer_single_file=prefer_single_file,
-                    allow_auto_rotate=False,
-                )
 
         return DownloadResult(
             success=False,

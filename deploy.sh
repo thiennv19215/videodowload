@@ -18,7 +18,6 @@ sudo apt-get install -y ffmpeg curl git python3 python3-pip python3-venv
 if [ ! -f ".env" ]; then
     echo "[2/5] Tạo file .env từ .env.example..."
     cp .env.example .env
-    echo "⚠️  LƯU Ý: Vui lòng kiểm tra và sửa file .env để điền AWS_INSTANCE_ID nếu muốn xoay Elastic IP AWS!"
 else
     echo "[2/5] File .env đã tồn tại, tiếp tục..."
 fi
@@ -90,8 +89,7 @@ if [ "$HEALTHY" = true ]; then
     echo "========================================================="
     echo "🎉 TRIỂN KHAI THÀNH CÔNG!"
     echo "👉 API Swagger Docs: http://$(curl -s https://api.ipify.org):8001/docs"
-    echo "👉 Endpoint tải video: POST http://$(curl -s https://api.ipify.org):8001/api/v1/download"
-    echo "👉 Endpoint xoay IP: POST http://$(curl -s https://api.ipify.org):8001/api/v1/rotate-ip"
+    echo "👉 Endpoint tải video: POST http://$(curl -s https://api.ipify.org):8001/v1/download"
     echo "========================================================="
 else
     echo "⚠️  Dịch vụ chưa phản hồi ngay. Hãy kiểm tra: sudo journalctl -u video-downloader -f hoặc docker logs video-downloader-service"
