@@ -1,7 +1,8 @@
 import io
+import os
 import threading
+import time
 import unittest
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
@@ -10,12 +11,10 @@ import main
 from core.lightweight_api import (
     ExtractCoordinator,
     ExpiringTokenStore,
-    create_zip_token,
     extract_batch,
     extract_channel,
     extract_video,
     iter_stream_proxy,
-    iter_streaming_zip,
     open_stream_proxy,
     stream_target,
     token_store,
@@ -96,8 +95,29 @@ class LightweightApiTests(unittest.TestCase):
         self.assertIn("post", paths["/api/extract"])
         self.assertIn("get", paths["/api/stream"])
         self.assertIn("post", paths["/api/channel"])
-        self.assertIn("post", paths["/api/zip"])
-        self.assertIn("get", paths["/api/zip"])
+        self.assertNotIn("/api/zip", paths)
+
+    def test_batch_uses_requested_concurrency_on_shared_executor(self):
+        active = 0
+        peak = 0
+        lock = threading.Lock()
+
+        def fake_extract(url, base_url):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.03)
+            with lock:
+                active -= 1
+            return {"title": url, "download_url": f"{base_url}/api/stream?t=x", "formats": []}
+
+        urls = [f"https://example.com/{index}" for index in range(6)]
+        with patch("core.lightweight_api.extract_video", side_effect=fake_extract):
+            result = extract_batch(urls, 2, "https://api.example")
+
+        self.assertEqual(result["total_downloaded"], 6)
+        self.assertLessEqual(peak, 2)
 
     def test_extract_returns_clean_formats_and_resolvable_tokens(self):
         with patch("core.lightweight_api._extract_raw", return_value=VIDEO_INFO), patch(
@@ -162,28 +182,12 @@ class LightweightApiTests(unittest.TestCase):
         self.assertEqual(result["count"], 1)
         self.assertEqual(result["items"][0]["url"], "https://www.youtube.com/watch?v=abc123")
 
-    def test_streaming_zip_is_a_valid_zip_without_temp_files(self):
-        response = io.BytesIO(b"video-bytes")
-        response.headers = {"Content-Length": str(len(b"video-bytes"))}
-        with patch("core.lightweight_api._extract_raw", return_value=VIDEO_INFO), patch(
-            "core.lightweight_api._remote_response", return_value=response
-        ):
-            token = create_zip_token(
-                ["https://example.com/watch/1"], "best", "https://api.example"
-            )["token"]
-            archive = b"".join(iter_streaming_zip(token))
-
-        with zipfile.ZipFile(io.BytesIO(archive)) as opened:
-            names = opened.namelist()
-            self.assertEqual(len(names), 1)
-            self.assertEqual(opened.read(names[0]), b"video-bytes")
-
     def test_token_kind_isolated(self):
         store = ExpiringTokenStore(redis_url="")
         token = store.issue("stream", {"url": "https://example.com"}, ttl_seconds=60)
         self.assertEqual(store.get(token, "stream")["url"], "https://example.com")
         with self.assertRaises(ValueError):
-            store.get(token, "zip")
+            store.get(token, "other")
 
     def test_token_use_is_limited_without_breaking_range_retries(self):
         store = ExpiringTokenStore(redis_url="")
@@ -192,33 +196,6 @@ class LightweightApiTests(unittest.TestCase):
         self.assertEqual(store.reserve_use(token, "stream", 2)["url"], "https://example.com")
         with self.assertRaises(ValueError):
             store.reserve_use(token, "stream", 2)
-
-    def test_zip_without_content_length_returns_error_manifest(self):
-        response = io.BytesIO(b"unknown-size")
-        response.headers = {}
-        with patch("core.lightweight_api._extract_raw", return_value=VIDEO_INFO), patch(
-            "core.lightweight_api._remote_response", return_value=response
-        ):
-            token = create_zip_token(
-                ["https://example.com/watch/1"], "best", "https://api.example"
-            )["token"]
-            archive = b"".join(iter_streaming_zip(token))
-
-        with zipfile.ZipFile(io.BytesIO(archive)) as opened:
-            self.assertEqual(opened.namelist(), ["gendownload-errors.txt"])
-            self.assertIn("Content-Length", opened.read("gendownload-errors.txt").decode("utf-8"))
-
-    def test_zip_rejects_early_upstream_eof_instead_of_finalizing_partial_video(self):
-        response = io.BytesIO(b"short")
-        response.headers = {"Content-Length": "10"}
-        with patch("core.lightweight_api._extract_raw", return_value=VIDEO_INFO), patch(
-            "core.lightweight_api._remote_response", return_value=response
-        ):
-            token = create_zip_token(
-                ["https://example.com/watch/1"], "best", "https://api.example"
-            )["token"]
-            with self.assertRaises(Exception):
-                b"".join(iter_streaming_zip(token))
 
     def test_stream_proxy_forwards_range_and_returns_attachment(self):
         store = ExpiringTokenStore(redis_url="")
@@ -257,6 +234,14 @@ class LightweightApiTests(unittest.TestCase):
         self.assertEqual(headers["Content-Range"], "bytes 0-3/4")
         self.assertIn("attachment;", headers["Content-Disposition"])
         self.assertEqual(streamed, b"data")
+
+    def test_stream_proxy_stops_after_total_deadline(self):
+        response = io.BytesIO(b"data")
+        with patch.dict(os.environ, {"MAX_STREAM_DURATION_SECONDS": "30"}), patch(
+            "core.lightweight_api.time.monotonic", side_effect=[0.0, 31.0]
+        ):
+            with self.assertRaises(Exception):
+                b"".join(iter_stream_proxy(response))
 
 
 if __name__ == "__main__":

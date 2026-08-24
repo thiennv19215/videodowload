@@ -1,8 +1,10 @@
 import os
+import logging
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -16,14 +18,13 @@ from core.models import (
     DownloadJobRequest,
     ExtractRequest,
     ChannelRequest,
-    ZipRequest,
     ExtractResponse,
     DownloadResponse,
     BatchDownloadResponse,
     JobStatusResponse,
 )
 from core.registry import default_downloader
-from core.auth import require_admin_api_key, require_api_key
+from core.auth import ApiPrincipal, require_admin_api_key, require_api_key
 from core.jobs import (
     QUEUE_NAMES,
     QueueCapacityError,
@@ -42,28 +43,37 @@ from core.lightweight_api import (
     TokenUseLimitError,
     DownloadTooLargeError,
     UpstreamStreamError,
-    create_zip_token,
     extract_batch,
     extract_channel,
     extract_runtime_snapshot,
     extract_video,
-    iter_streaming_zip,
-    reserve_zip_target,
     iter_stream_proxy,
     open_stream_proxy,
     acquire_stream_slot,
     release_stream_slot,
 )
-from core.rate_limit import public_api_limiter, public_stream_limiter
+from core.rate_limit import (
+    RateLimitUnavailableError,
+    partner_batch_limiter,
+    public_api_limiter,
+    public_stream_limiter,
+)
 
 DOWNLOAD_DIR = os.getenv("DOWNLOAD_DIR", "./downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+safe_access_logger = logging.getLogger("gendownload.access")
+safe_access_logger.setLevel(logging.INFO)
+if not safe_access_logger.handlers:
+    safe_access_handler = logging.StreamHandler()
+    safe_access_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    safe_access_logger.addHandler(safe_access_handler)
+safe_access_logger.propagate = False
 
 app = FastAPI(
     title="Centralized Video Downloader API",
     description="Dịch vụ extract video đa nền tảng, trả link stream của backend và không lưu media.",
-    version="1.4.1",
+    version="1.5.0",
 )
 
 configured_cors_origins = [
@@ -82,12 +92,34 @@ app.add_middleware(
 
 
 @app.middleware("http")
+async def safe_access_log(request: Request, call_next):
+    started = time.monotonic()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        safe_access_logger.info(
+            "%s path=%s status=%s client_id=%s duration_ms=%s",
+            request.method,
+            request.url.path,
+            status_code,
+            getattr(request.state, "api_client_id", "public"),
+            int((time.monotonic() - started) * 1000),
+        )
+
+
+@app.middleware("http")
 async def limit_public_extract_requests(request: Request, call_next):
-    limited_paths = {"/api/extract", "/api/channel", "/api/zip", "/api/stream"}
+    limited_paths = {"/api/extract", "/api/channel", "/api/stream"}
     if request.url.path in limited_paths:
         client_host = request.client.host if request.client else "unknown"
         limiter = public_stream_limiter if request.url.path == "/api/stream" else public_api_limiter
-        allowed, remaining, retry_after = limiter.check(client_host)
+        try:
+            allowed, remaining, retry_after = limiter.check(client_host)
+        except RateLimitUnavailableError as exc:
+            return JSONResponse(status_code=503, content={"detail": str(exc)})
         if not allowed:
             return JSONResponse(
                 status_code=429,
@@ -135,7 +167,7 @@ def _queue_snapshot() -> dict:
 
 
 @app.get("/files/{file_path:path}", include_in_schema=False)
-def download_local_file(file_path: str, _: None = Depends(require_api_key)):
+def download_local_file(file_path: str, _: ApiPrincipal = Depends(require_api_key)):
     root = Path(DOWNLOAD_DIR).resolve()
     target = (root / file_path).resolve()
     try:
@@ -148,12 +180,21 @@ def download_local_file(file_path: str, _: None = Depends(require_api_key)):
 
 
 @app.get("/health")
-def health_check():
+def health_check(response: Response):
+    queue = _queue_snapshot()
+    redis_required = any(
+        os.getenv(name, "false").lower() in {"true", "1", "yes"}
+        for name in ("TOKEN_STORE_REDIS_REQUIRED", "RATE_LIMIT_REDIS_REQUIRED")
+    )
+    redis_available = queue.get("available", True)
+    healthy = not redis_required or redis_available
+    if not healthy:
+        response.status_code = 503
     return {
-        "ok": True,
-        "queue": _queue_snapshot(),
+        "ok": healthy,
+        "queue": queue,
         "extract": extract_runtime_snapshot(),
-        "status": "healthy",
+        "status": "healthy" if healthy else "degraded",
         "service": "video-downloader",
         "delivery_mode": "proxy_stream",
         "async_queue_configured": bool(os.getenv("REDIS_URL", "").strip()),
@@ -220,32 +261,6 @@ def list_channel_items(req: ChannelRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/zip")
-def prepare_streaming_zip(req: ZipRequest, request: Request):
-    """Tạo token ZIP; chưa tải dữ liệu ở bước POST này."""
-    return create_zip_token(req.urls, req.quality, _public_base_url(request))
-
-
-@app.get("/api/zip")
-def download_streaming_zip(t: str):
-    """Đọc từng CDN và đóng gói ZIP theo luồng, không ghi file xuống server."""
-    try:
-        # Giữ lượt dùng trước khi response headers được gửi.
-        payload = reserve_zip_target(t)
-    except TokenUseLimitError as exc:
-        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "60"}) from exc
-    except InvalidTokenError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return StreamingResponse(
-        iter_streaming_zip(t, reserved_payload=payload),
-        media_type="application/zip",
-        headers={
-            "Content-Disposition": 'attachment; filename="gendownload.zip"',
-            "Cache-Control": "private, no-store",
-        },
-    )
-
-
 @app.get("/api/v1/ip-status")
 def ip_status(_: None = Depends(require_admin_api_key)):
     """Kiểm tra IP hiện tại của VPS và cấu hình xoay IP."""
@@ -273,7 +288,7 @@ def trigger_rotate_ip(
 def download_single_video(
     req: DownloadRequest,
     request: Request,
-    _: None = Depends(require_api_key),
+    _: ApiPrincipal = Depends(require_api_key),
 ):
     """
     Endpoint tích hợp: bóc metadata và trả link stream của backend.
@@ -293,7 +308,7 @@ def download_single_video(
 )
 def create_download_job(
     req: DownloadJobRequest,
-    _: None = Depends(require_api_key),
+    _: ApiPrincipal = Depends(require_api_key),
 ):
     try:
         job = enqueue_download_job(
@@ -317,7 +332,7 @@ def create_download_job(
 )
 def get_download_job_status(
     job_id: str,
-    _: None = Depends(require_api_key),
+    _: ApiPrincipal = Depends(require_api_key),
 ):
     try:
         job = get_download_job(job_id)
@@ -335,7 +350,7 @@ def get_download_job_status(
 )
 def cancel_download_job_endpoint(
     job_id: str,
-    _: None = Depends(require_api_key),
+    _: ApiPrincipal = Depends(require_api_key),
 ):
     try:
         job = cancel_download_job(job_id)
@@ -351,7 +366,7 @@ def cancel_download_job_endpoint(
 @app.post("/api/v1/channel/videos")
 def get_channel_latest_videos(
     req: ChannelVideosRequest,
-    _: None = Depends(require_api_key),
+    _: ApiPrincipal = Depends(require_api_key),
 ):
     """
     Cào danh sách các video mới nhất từ trang profile kênh (TikTok, v.v.).
@@ -383,11 +398,21 @@ def get_channel_latest_videos(
 def download_batch_videos(
     req: BatchDownloadRequest,
     request: Request,
-    _: None = Depends(require_api_key),
+    principal: ApiPrincipal = Depends(require_api_key),
 ):
     """
     Bóc link stream backend hàng loạt và không lưu file.
     """
+    try:
+        allowed, _, retry_after = partner_batch_limiter.check(principal.client_id)
+    except RateLimitUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Đối tác đã vượt giới hạn batch API",
+            headers={"Retry-After": str(retry_after)},
+        )
     return extract_batch(
         urls=req.urls,
         max_workers=req.max_workers,
@@ -399,4 +424,4 @@ if __name__ == "__main__":
     import uvicorn
     port = int(os.getenv("PORT", 8001))
     print(f"[*] Khởi động Centralized Video Downloader API tại: http://localhost:{port}")
-    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True, access_log=False)

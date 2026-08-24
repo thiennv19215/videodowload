@@ -1,4 +1,3 @@
-import binascii
 import copy
 import json
 import logging
@@ -6,11 +5,16 @@ import mimetypes
 import os
 import re
 import secrets
-import struct
 import threading
 import time
 from collections import OrderedDict
-from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeoutError, as_completed
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ThreadPoolExecutor,
+    TimeoutError as FutureTimeoutError,
+    wait,
+)
 from datetime import datetime, timezone
 from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, Optional
 from urllib.error import HTTPError, URLError
@@ -34,6 +38,10 @@ from core.security import PublicNetworkRedirectHandler, validate_public_http_url
 
 
 logger = logging.getLogger(__name__)
+_batch_executor = ThreadPoolExecutor(
+    max_workers=max(1, int(os.getenv("MAX_GLOBAL_BATCH_WORKERS", "10"))),
+    thread_name_prefix="batch-extract",
+)
 
 
 class ExtractError(RuntimeError):
@@ -641,15 +649,31 @@ def extract_batch(urls: list[str], max_workers: int, base_url: str) -> dict:
         return item_url, extract_video(item_url, base_url)
 
     workers = max(1, min(int(max_workers), 10, len(clean_urls)))
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = {executor.submit(_task, item_url): item_url for item_url in clean_urls}
-        for future in as_completed(futures):
-            item_url = futures[future]
+    remaining_urls = iter(clean_urls)
+    pending: dict[Future, str] = {}
+
+    def _submit_next() -> bool:
+        try:
+            item_url = next(remaining_urls)
+        except StopIteration:
+            return False
+        pending[_batch_executor.submit(_task, item_url)] = item_url
+        return True
+
+    for _ in range(workers):
+        if not _submit_next():
+            break
+
+    while pending:
+        completed, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
+        for future in completed:
+            item_url = pending.pop(future)
             try:
                 _, result = future.result()
                 downloaded.append({"success": True, "source_url": item_url, **result})
             except Exception as exc:
                 failed.append({"url": item_url, "error": str(exc)})
+            _submit_next()
 
     return {
         "success": bool(downloaded),
@@ -706,23 +730,6 @@ def extract_channel(url: str, limit: int) -> dict:
         "count": len(items),
         "items": items,
     }
-
-
-def create_zip_token(urls: list[str], quality: str, base_url: str) -> dict:
-    token = token_store.issue(
-        "zip",
-        {"urls": list(dict.fromkeys(urls)), "quality": quality},
-        ttl_seconds=max(60, int(os.getenv("ZIP_TOKEN_TTL_SECONDS", "900"))),
-    )
-    return {"token": token, "url": f"{base_url.rstrip('/')}/api/zip?t={quote(token)}"}
-
-
-def reserve_zip_target(token: str) -> dict:
-    return token_store.reserve_use(
-        token,
-        "zip",
-        max(1, int(os.getenv("MAX_ZIP_REQUESTS_PER_TOKEN", "2"))),
-    )
 
 
 def stream_target(token: str) -> dict:
@@ -828,239 +835,26 @@ def iter_stream_proxy(
 ) -> Iterator[bytes]:
     streamed = 0
     byte_limit = max_download_bytes()
+    started = time.monotonic()
+    max_duration = max(30.0, float(os.getenv("MAX_STREAM_DURATION_SECONDS", "900")))
+    minimum_rate = max(0, int(os.getenv("MIN_STREAM_BYTES_PER_SECOND", "1024")))
+    rate_grace = max(10.0, float(os.getenv("STREAM_RATE_GRACE_SECONDS", "30")))
     try:
         while True:
+            elapsed = time.monotonic() - started
+            if elapsed > max_duration:
+                raise UpstreamStreamError("Stream vượt quá thời gian cho phép", status_code=504)
             chunk = response.read(256 * 1024)
             if not chunk:
                 break
             streamed += len(chunk)
             if streamed > byte_limit:
                 raise DownloadTooLargeError("Video vượt quá giới hạn dung lượng")
+            elapsed = time.monotonic() - started
+            if minimum_rate and elapsed >= rate_grace and streamed / elapsed < minimum_rate:
+                raise UpstreamStreamError("Nguồn video truyền dữ liệu quá chậm", status_code=504)
             yield chunk
     finally:
         response.close()
         if on_close is not None:
             on_close()
-
-
-def _safe_filename(title: str, ext: str, index: int) -> str:
-    clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(title or "")).strip(" ._")
-    clean = re.sub(r"\s+", " ", clean)[:120] or f"video_{index}"
-    safe_ext = re.sub(r"[^a-zA-Z0-9]", "", str(ext or "mp4"))[:10] or "mp4"
-    return f"{index:03d}_{clean}.{safe_ext}"
-
-
-def _select_zip_format(info: dict, quality: str) -> dict:
-    candidates = [
-        item
-        for item in (info.get("formats") or [info])
-        if isinstance(item, dict) and item.get("url") and _format_kind(item)
-    ]
-    if quality == "audio":
-        preferred = [item for item in candidates if _format_kind(item) == "audio"]
-        if not preferred:
-            preferred = [item for item in candidates if _format_kind(item) == "combined"]
-    else:
-        preferred = [item for item in candidates if _format_kind(item) == "combined"]
-        if quality.isdigit():
-            max_height = int(quality)
-            preferred = [item for item in preferred if (_number(item.get("height")) or 0) <= max_height]
-        if not preferred:
-            preferred = [item for item in candidates if _format_kind(item) == "video_only"]
-            if quality.isdigit():
-                max_height = int(quality)
-                preferred = [item for item in preferred if (_number(item.get("height")) or 0) <= max_height]
-    if not preferred:
-        raise ExtractError("Không tìm thấy format phù hợp")
-    return max(preferred, key=lambda item: ((_number(item.get("height")) or 0), _format_score(item)))
-
-
-def _dos_time(value: Optional[datetime] = None) -> tuple[int, int]:
-    current = value or datetime.now()
-    year = min(2107, max(1980, current.year))
-    dos_time = (current.hour << 11) | (current.minute << 5) | (current.second // 2)
-    dos_date = ((year - 1980) << 9) | (current.month << 5) | current.day
-    return dos_time, dos_date
-
-
-def _remote_response(media_url: str, headers: dict):
-    validate_public_http_url(media_url, resolve_dns=True)
-    allowed_headers = {
-        key: str(value)
-        for key, value in (headers or {}).items()
-        if str(key).lower() in {"user-agent", "referer", "origin", "accept", "cookie"}
-    }
-    request = Request(media_url, headers=allowed_headers)
-    opener = build_opener(PublicNetworkRedirectHandler())
-    return opener.open(request, timeout=max(10, int(os.getenv("ZIP_UPSTREAM_TIMEOUT_SECONDS", "30"))))
-
-
-def iter_streaming_zip(token: str, reserved_payload: Optional[dict] = None) -> Iterator[bytes]:
-    payload = reserved_payload if reserved_payload is not None else reserve_zip_target(token)
-    urls = payload.get("urls") or []
-    quality = str(payload.get("quality") or "best")
-    central_records: list[tuple[bytes, int, int, int, int]] = []
-    used_names: set[str] = set()
-    offset = 0
-    max_item_bytes = max(1, int(os.getenv("MAX_VIDEO_SIZE_MB", "1024"))) * 1024 * 1024
-    max_total_bytes = max(1, int(os.getenv("MAX_ZIP_TOTAL_MB", "2048"))) * 1024 * 1024
-    total_media_bytes = 0
-    failures: list[str] = []
-
-    for index, source_url in enumerate(urls, start=1):
-        try:
-            info = _extract_raw(source_url)
-            selected = _select_zip_format(info, quality)
-            media_url = validate_public_http_url(selected["url"], resolve_dns=False)
-            ext = str(selected.get("ext") or ("m4a" if quality == "audio" else "mp4"))
-            filename = _safe_filename(str(info.get("title") or ""), ext, index)
-            if filename.lower() in used_names:
-                filename = _safe_filename(f"{info.get('title') or 'video'}_{index}", ext, index)
-            used_names.add(filename.lower())
-            headers = {**(info.get("http_headers") or {}), **(selected.get("http_headers") or {})}
-            response = _remote_response(media_url, headers)
-            declared = _number(response.headers.get("Content-Length"))
-            if declared is None or declared <= 0:
-                response.close()
-                failures.append(f"{source_url}: nguồn không cung cấp Content-Length")
-                continue
-            if declared > max_item_bytes or total_media_bytes + declared > max_total_bytes:
-                response.close()
-                failures.append(f"{source_url}: video vượt giới hạn dung lượng ZIP")
-                continue
-        except Exception as exc:
-            failures.append(f"{source_url}: {type(exc).__name__}")
-            continue
-
-        filename_bytes = filename.encode("utf-8")
-        flags = 0x0808  # UTF-8 + data descriptor
-        dos_time, dos_date = _dos_time()
-        local_offset = offset
-        local_header = struct.pack(
-            "<I5H3I2H",
-            0x04034B50,
-            20,
-            flags,
-            0,
-            dos_time,
-            dos_date,
-            0,
-            0,
-            0,
-            len(filename_bytes),
-            0,
-        ) + filename_bytes
-        yield local_header
-        offset += len(local_header)
-
-        crc = 0
-        item_size = 0
-        try:
-            remaining = declared
-            while remaining > 0:
-                chunk = response.read(min(64 * 1024, remaining))
-                if not chunk:
-                    raise UpstreamStreamError(
-                        f"Nguồn video kết thúc sớm ({item_size}/{declared} byte)",
-                        status_code=502,
-                    )
-                crc = binascii.crc32(chunk, crc) & 0xFFFFFFFF
-                item_size += len(chunk)
-                total_media_bytes += len(chunk)
-                offset += len(chunk)
-                remaining -= len(chunk)
-                yield chunk
-        finally:
-            response.close()
-
-        descriptor = struct.pack("<IIII", 0x08074B50, crc, item_size, item_size)
-        yield descriptor
-        offset += len(descriptor)
-        central_records.append((filename_bytes, crc, item_size, local_offset, (dos_date << 16) | dos_time))
-        if total_media_bytes >= max_total_bytes:
-            break
-
-    if failures:
-        filename_bytes = b"gendownload-errors.txt"
-        error_body = ("\n".join(failures) + "\n").encode("utf-8")
-        flags = 0x0808
-        dos_time, dos_date = _dos_time()
-        local_offset = offset
-        local_header = struct.pack(
-            "<I5H3I2H",
-            0x04034B50,
-            20,
-            flags,
-            0,
-            dos_time,
-            dos_date,
-            0,
-            0,
-            0,
-            len(filename_bytes),
-            0,
-        ) + filename_bytes
-        yield local_header
-        offset += len(local_header)
-        crc = binascii.crc32(error_body) & 0xFFFFFFFF
-        yield error_body
-        offset += len(error_body)
-        descriptor = struct.pack(
-            "<IIII",
-            0x08074B50,
-            crc,
-            len(error_body),
-            len(error_body),
-        )
-        yield descriptor
-        offset += len(descriptor)
-        central_records.append(
-            (
-                filename_bytes,
-                crc,
-                len(error_body),
-                local_offset,
-                (dos_date << 16) | dos_time,
-            )
-        )
-
-    central_start = offset
-    for filename_bytes, crc, item_size, local_offset, packed_date_time in central_records:
-        dos_date = packed_date_time >> 16
-        dos_time = packed_date_time & 0xFFFF
-        central_header = struct.pack(
-            "<I6H3I5H2I",
-            0x02014B50,
-            20,
-            20,
-            0x0808,
-            0,
-            dos_time,
-            dos_date,
-            crc,
-            item_size,
-            item_size,
-            len(filename_bytes),
-            0,
-            0,
-            0,
-            0,
-            0,
-            local_offset,
-        ) + filename_bytes
-        yield central_header
-        offset += len(central_header)
-
-    central_size = offset - central_start
-    count = len(central_records)
-    yield struct.pack(
-        "<I4H2IH",
-        0x06054B50,
-        0,
-        0,
-        count,
-        count,
-        central_size,
-        central_start,
-        0,
-    )

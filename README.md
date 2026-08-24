@@ -1,5 +1,7 @@
 # 🚀 Centralized Video Downloader Service (Dịch vụ Tải Video Trung Tâm)
 
+📘 Tài liệu REST API dành cho đối tác: [docs/API_INTEGRATION.md](docs/API_INTEGRATION.md)
+
 Dịch vụ độc lập chuyên tải video sạch logo (No-watermark) từ **TikTok, Douyin, Facebook Reels/Watch, YouTube Shorts, v.v.** Cung cấp REST API chuẩn để tất cả các dự án khác (Bot Telegram, Tool Reup, Web App, Worker) có thể gọi dùng chung dễ dàng và tích hợp cơ chế **tự động xoay IP khi bị chặn (Rate Limit / 403 / Cloudflare)**.
 
 ---
@@ -8,7 +10,7 @@ Dịch vụ độc lập chuyên tải video sạch logo (No-watermark) từ **T
 
 1. **Kiến trúc Modular / Strategy Pattern:**
    * Luồng trả link dùng `LinkProviderRegistry`; mỗi bên tích hợp chỉ cần implement `BaseLinkProvider`.
-   * TikTok đi riêng qua SSSTik, TikWM rồi fallback yt-dlp. Các nền tảng khác dùng provider yt-dlp tổng quát.
+   * TikTok chạy TikWM và SSSTik song song rồi fallback yt-dlp. Các nền tảng khác dùng provider yt-dlp tổng quát.
    * Luồng tải file legacy vẫn tách theo nền tảng trong thư mục `platforms/`.
 2. **Đa tầng dự phòng (Multi-fallback):**
    * **TikTok:** SSSTik $\rightarrow$ TikWM API $\rightarrow$ yt-dlp $\rightarrow$ Tự động xoay IP VPS.
@@ -58,7 +60,7 @@ DOWNLOAD_DIR=./downloads
 
 # Cấu hình xoay Elastic IP nếu dùng AWS EC2:
 AWS_REGION=ap-southeast-1
-AWS_INSTANCE_ID=i-078f9fb37bcb05f75
+AWS_INSTANCE_ID=i-your-instance-id
 
 # Nếu VPS đã gắn IAM Role (khuyên dùng), để trống 2 dòng dưới:
 AWS_ACCESS_KEY_ID=
@@ -83,8 +85,23 @@ Script sẽ tự động:
 
 Hoặc tự chạy thủ công bằng **Docker Compose**:
 ```bash
-docker-compose up -d --build
+docker compose up -d --build
 ```
+
+Deploy từ máy quản trị lên EC2 bằng release artifact:
+
+```bash
+# Working tree phải sạch và thay đổi đã được commit.
+# Lần đầu dùng shared .env trên VPS:
+DEPLOY_UPLOAD_ENV=true python deploy_to_vps.py
+
+# Các lần sau giữ nguyên .env trên VPS:
+python deploy_to_vps.py
+```
+
+Script dùng `git archive` của đúng commit hiện tại, vì vậy bao gồm đầy đủ `static`, source
+và Docker config. Release mới chỉ được đặt làm `current` sau khi health check thành công;
+nếu health check thất bại, script thử khởi động lại release trước.
 
 ---
 
@@ -132,7 +149,6 @@ docker-compose up -d --build
 | `/api/extract` | `POST` | Bóc metadata và danh sách format, không tải file về VPS |
 | `/api/stream?t=...` | `GET` | Stream video qua backend, hỗ trợ Range và tên file tải xuống |
 | `/api/channel` | `POST` | Liệt kê video trong channel/playlist/profile bằng flat extraction |
-| `/api/zip` | `POST/GET` | Tạo token rồi stream ZIP, không lưu bundle trên server |
 | `/api/v1/ip-status` | `GET` | Xem chi tiết IP hiện tại và cấu hình xoay IP |
 | `/api/v1/rotate-ip` | `POST` | Kích hoạt đổi Public IP ngay lập tức |
 | `/api/v1/download` | `POST` | Bóc metadata và trả link stream backend (có API key) |
@@ -145,7 +161,7 @@ docker-compose up -d --build
 
 ### API nhẹ tương thích kiểu GenDownload
 
-Các endpoint `/api/extract`, `/api/stream`, `/api/channel`, `/api/zip` và `/health`
+Các endpoint `/api/extract`, `/api/stream`, `/api/channel` và `/health`
 không yêu cầu API key. API cũ dưới `/api/v1/*` vẫn được giữ nguyên và vẫn yêu cầu key.
 
 ```bash
@@ -221,20 +237,7 @@ Format có nhãn `(video only)` là luồng hình rời; chọn format `type=vid
 curl -X POST "http://localhost:8001/api/channel" \
   -H "Content-Type: application/json" \
   -d '{"url":"https://www.youtube.com/@CHANNEL/videos","limit":30}'
-
-curl -X POST "http://localhost:8001/api/zip" \
-  -H "Content-Type: application/json" \
-  -d '{"urls":["https://youtu.be/VIDEO_ID"],"quality":"720"}'
 ```
-
-ZIP chỉ thêm video khi upstream công bố `Content-Length` hợp lệ. Video bị bỏ qua được
-liệt kê trong `gendownload-errors.txt`; kết nối upstream đứt giữa file sẽ làm download
-thất bại thay vì trả một video bị cắt nhưng có vẻ thành công.
-
-POST `/api/zip` chỉ tạo token. Khi GET URL trả về, service đọc từng CDN và tạo ZIP
-theo luồng, không ghi file tạm. ZIP dùng băng thông VPS nhưng không transcode. Token tự
-hết hạn. Chế độ Docker đầy đủ lưu token trong Redis dùng chung nên API và mọi worker đều
-giải quyết được cùng link; bản Lite một process dùng RAM.
 
 ### Giao diện nhiều liên kết
 
@@ -271,6 +274,8 @@ và stream qua cùng process; không dùng Lite nếu cần các endpoint quản
 ## Xác thực API
 
 Các endpoint `/api/v1/*` và `/files/*` yêu cầu API key. Endpoint quản trị IP dùng khóa riêng.
+Có thể cấu hình nhiều khóa đối tác bằng `PARTNER_API_KEYS_JSON`; quota được tính riêng theo
+`client_id` và lưu trong Redis. `API_KEY` vẫn hoạt động như client `default` để tương thích cũ.
 
 Tự động đổi Elastic IP mặc định bị tắt (`ENABLE_AUTO_IP_ROTATION=false`) để tránh làm thay đổi địa chỉ ingress của chính API. Chỉ bật khi service nằm sau một ingress ổn định hoặc dùng cơ chế egress phù hợp.
 
@@ -310,9 +315,31 @@ YTDLP_FRAGMENT_RETRIES=3
 PUBLIC_STREAM_RATE_LIMIT_PER_MINUTE=30
 MAX_CONCURRENT_STREAMS=8
 MAX_STREAM_REQUESTS_PER_TOKEN=8
+MAX_STREAM_DURATION_SECONDS=900
+MIN_STREAM_BYTES_PER_SECOND=1024
+MAX_GLOBAL_BATCH_WORKERS=10
 ```
 
 `MAX_VIDEO_DURATION_SECONDS=0` nghĩa là không giới hạn thời lượng. Không truyền `dest_dir` hoặc `custom_filename` qua API; service tự sinh tên file an toàn và không trùng nhau.
+
+### Cloudflare Tunnel trên VPS
+
+Production chạy `cloudflared` cùng Docker network với API. Cổng `8001` chỉ bind vào
+`127.0.0.1` trên VPS; người dùng truy cập qua domain HTTPS của Cloudflare.
+
+```ini
+PUBLIC_BASE_URL=https://gendownload.com
+CLOUDFLARE_TUNNEL_TOKEN=<tunnel-token>
+```
+
+Trong Cloudflare Dashboard, cấu hình Published application:
+
+- Public hostname: `gendownload.com`
+- Service type: `HTTP`
+- Service URL: `video-downloader:8001`
+
+Không dùng `localhost:8001` ở đây vì `cloudflared` chạy trong container riêng. Token là
+secret, chỉ lưu trong `.env` mode `600` trên VPS và phải rotate nếu bị lộ.
 
 ### Tải nền bằng Redis/RQ
 

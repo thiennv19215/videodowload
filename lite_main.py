@@ -1,4 +1,6 @@
 import os
+import logging
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -15,27 +17,31 @@ from core.lightweight_api import (
     TokenUseLimitError,
     DownloadTooLargeError,
     UpstreamStreamError,
-    create_zip_token,
     extract_channel,
     extract_runtime_snapshot,
     extract_video,
-    iter_streaming_zip,
     iter_stream_proxy,
     open_stream_proxy,
-    reserve_zip_target,
     acquire_stream_slot,
     release_stream_slot,
 )
-from core.models import ChannelRequest, ExtractRequest, ExtractResponse, ZipRequest
-from core.rate_limit import public_api_limiter, public_stream_limiter
+from core.models import ChannelRequest, ExtractRequest, ExtractResponse
+from core.rate_limit import RateLimitUnavailableError, public_api_limiter, public_stream_limiter
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+safe_access_logger = logging.getLogger("gendownload.access")
+safe_access_logger.setLevel(logging.INFO)
+if not safe_access_logger.handlers:
+    safe_access_handler = logging.StreamHandler()
+    safe_access_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    safe_access_logger.addHandler(safe_access_handler)
+safe_access_logger.propagate = False
 
 app = FastAPI(
     title="Video Downloader Lite API",
     description="API provider-based trả link stream backend, không worker hoặc FFmpeg.",
-    version="1.4.1",
+    version="1.5.0",
 )
 
 cors_origins = [
@@ -53,12 +59,33 @@ app.add_middleware(
 
 
 @app.middleware("http")
+async def safe_access_log(request: Request, call_next):
+    started = time.monotonic()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        safe_access_logger.info(
+            "%s path=%s status=%s client_id=public duration_ms=%s",
+            request.method,
+            request.url.path,
+            status_code,
+            int((time.monotonic() - started) * 1000),
+        )
+
+
+@app.middleware("http")
 async def limit_public_extract_requests(request: Request, call_next):
-    limited_paths = {"/api/extract", "/api/channel", "/api/zip", "/api/stream"}
+    limited_paths = {"/api/extract", "/api/channel", "/api/stream"}
     if request.url.path in limited_paths:
         client_host = request.client.host if request.client else "unknown"
         limiter = public_stream_limiter if request.url.path == "/api/stream" else public_api_limiter
-        allowed, remaining, retry_after = limiter.check(client_host)
+        try:
+            allowed, remaining, retry_after = limiter.check(client_host)
+        except RateLimitUnavailableError as exc:
+            return JSONResponse(status_code=503, content={"detail": str(exc)})
         if not allowed:
             return JSONResponse(
                 status_code=429,
@@ -145,30 +172,12 @@ def list_channel_items(req: ChannelRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/zip")
-def prepare_streaming_zip(req: ZipRequest, request: Request):
-    return create_zip_token(req.urls, req.quality, _public_base_url(request))
-
-
-@app.get("/api/zip")
-def download_streaming_zip(t: str):
-    try:
-        payload = reserve_zip_target(t)
-    except TokenUseLimitError as exc:
-        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "60"}) from exc
-    except InvalidTokenError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return StreamingResponse(
-        iter_streaming_zip(t, reserved_payload=payload),
-        media_type="application/zip",
-        headers={
-            "Content-Disposition": 'attachment; filename="videos.zip"',
-            "Cache-Control": "private, no-store",
-        },
-    )
-
-
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("lite_main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8001")))
+    uvicorn.run(
+        "lite_main:app",
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "8001")),
+        access_log=False,
+    )

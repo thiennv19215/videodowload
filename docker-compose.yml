@@ -1,6 +1,6 @@
 services:
   video-downloader:
-    image: video-downloader-service:1.4.1
+    image: video-downloader-service:1.5.0
     build:
       context: .
       dockerfile: Dockerfile
@@ -22,7 +22,8 @@ services:
         max-size: "10m"
         max-file: "3"
     ports:
-      - "8001:8001"
+      # Chỉ mở cho health check/SSH trên VPS. Public traffic đi qua Cloudflare Tunnel.
+      - "127.0.0.1:8001:8001"
     env_file:
       - .env
     environment:
@@ -30,6 +31,8 @@ services:
       - DOWNLOAD_DIR=/app/downloads
       - REDIS_URL=redis://redis:6379/0
       - TOKEN_STORE_REDIS_REQUIRED=true
+      - RATE_LIMIT_BACKEND=redis
+      - RATE_LIMIT_REDIS_REQUIRED=true
     volumes:
       - ./downloads:/app/downloads
     depends_on:
@@ -41,6 +44,29 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      video-downloader:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.25
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   redis:
     image: redis:7-alpine
@@ -68,6 +94,8 @@ services:
       - everysec
       - --maxmemory-policy
       - noeviction
+      - --maxmemory
+      - 192mb
     volumes:
       - redis-data:/data
     healthcheck:
@@ -77,7 +105,7 @@ services:
       retries: 5
 
   download-worker-fast:
-    image: video-downloader-service:1.4.1
+    image: video-downloader-service:1.5.0
     restart: unless-stopped
     init: true
     read_only: true
@@ -108,7 +136,7 @@ services:
         condition: service_healthy
 
   download-worker-tiktok:
-    image: video-downloader-service:1.4.1
+    image: video-downloader-service:1.5.0
     restart: unless-stopped
     init: true
     read_only: true
@@ -136,7 +164,7 @@ services:
         condition: service_healthy
 
   download-worker-youtube:
-    image: video-downloader-service:1.4.1
+    image: video-downloader-service:1.5.0
     restart: unless-stopped
     init: true
     read_only: true

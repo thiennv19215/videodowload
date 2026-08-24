@@ -113,38 +113,6 @@ class ChannelRequest(BaseModel):
         return validate_public_http_url(value, resolve_dns=False)
 
 
-class ZipRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    urls: List[str] = Field(
-        ...,
-        min_length=1,
-        max_length=50,
-        description="Danh sách URL video cần đóng gói",
-    )
-    quality: str = Field(
-        "best",
-        description="best, audio hoặc chiều cao tối đa như 720",
-    )
-
-    @field_validator("urls")
-    @classmethod
-    def validate_urls(cls, values: List[str]) -> List[str]:
-        from core.security import validate_public_http_url
-
-        return [validate_public_http_url(value, resolve_dns=False) for value in values]
-
-    @field_validator("quality")
-    @classmethod
-    def validate_quality(cls, value: str) -> str:
-        clean = str(value or "best").strip().lower()
-        if clean in {"best", "audio"}:
-            return clean
-        if clean.isdigit() and 1 <= int(clean) <= 4320:
-            return clean
-        raise ValueError("quality phải là best, audio hoặc chiều cao từ 1 đến 4320")
-
-
 class UserMetadata(BaseModel):
     id: str = ""
     username: str = ""

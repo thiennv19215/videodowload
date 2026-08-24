@@ -1,113 +1,175 @@
-import boto3
 import os
+import re
 import subprocess
-import time
+import tempfile
+from pathlib import Path
+
+import boto3
 from dotenv import load_dotenv
+
 
 load_dotenv()
 
 REGION = os.getenv("AWS_REGION", "ap-southeast-1")
 INSTANCE_ID = os.getenv("AWS_INSTANCE_ID", "").strip()
-USER = "ubuntu"
+SSH_USER = os.getenv("DEPLOY_SSH_USER", "ubuntu").strip() or "ubuntu"
+REMOTE_BASE = f"/home/{SSH_USER}/apps/video-downloader"
 
 if not INSTANCE_ID:
-    raise RuntimeError("AWS_INSTANCE_ID must be configured in .env or the process environment")
+    raise RuntimeError("AWS_INSTANCE_ID must be configured")
+if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", SSH_USER):
+    raise RuntimeError("DEPLOY_SSH_USER is not a safe Linux username")
 
-ec2 = boto3.client("ec2", region_name=REGION)
-resp = ec2.describe_instances(InstanceIds=[INSTANCE_ID])
-inst = resp["Reservations"][0]["Instances"][0]
-AZ = inst["Placement"]["AvailabilityZone"]
-PUBLIC_IP = inst.get("PublicIpAddress")
-if not PUBLIC_IP:
-    raise RuntimeError("EC2 instance does not have a public IP")
 
-print(f"[*] Connecting to EC2: {INSTANCE_ID} ({AZ}) @ IP: {PUBLIC_IP}")
+def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(command, check=True, **kwargs)
 
-ssh_dir = os.path.expanduser("~/.ssh")
-pub_key_path = os.path.join(ssh_dir, "id_rsa.pub")
-priv_key_path = os.path.join(ssh_dir, "id_rsa")
 
-with open(pub_key_path, "r") as f:
-    pub_key = f.read().strip()
+def ssh_args(private_key: Path, public_ip: str) -> list[str]:
+    return [
+        "ssh",
+        "-i",
+        str(private_key),
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        f"{SSH_USER}@{public_ip}",
+    ]
 
-# Send public key to EC2
-eic = boto3.client("ec2-instance-connect", region_name=REGION)
-eic.send_ssh_public_key(
-    InstanceId=INSTANCE_ID,
-    InstanceOSUser=USER,
-    SSHPublicKey=pub_key,
-    AvailabilityZone=AZ,
-)
-print("[+] Sent temporary SSH key to EC2 successfully!")
 
-# 1. Create remote dir
-subprocess.run([
-    "ssh", "-i", priv_key_path, "-o", "StrictHostKeyChecking=accept-new",
-    f"{USER}@{PUBLIC_IP}", "mkdir -p ~/projects/videodowload/core ~/projects/videodowload/platforms ~/projects/videodowload/downloads"
-], check=True)
+def scp_args(private_key: Path) -> list[str]:
+    return [
+        "scp",
+        "-i",
+        str(private_key),
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+    ]
 
-# 2. Upload files via SCP
-files_to_copy = [
-    "main.py", "requirements.txt", "README.md", "Dockerfile", "docker-compose.yml"
-]
-if os.getenv("DEPLOY_UPLOAD_ENV", "false").lower() in {"true", "1", "yes"}:
-    files_to_copy.insert(0, ".env")
-print("[*] Uploading root files...")
-for f in files_to_copy:
-    if os.path.exists(f):
-        subprocess.run([
-            "scp", "-i", priv_key_path, "-o", "StrictHostKeyChecking=accept-new",
-            f, f"{USER}@{PUBLIC_IP}:~/projects/videodowload/{f}"
-        ], check=True)
 
-print("[*] Uploading core and platforms...")
-for folder in ["core", "platforms"]:
-    for item in os.listdir(folder):
-        if item.endswith(".py"):
-            local_path = os.path.join(folder, item)
-            subprocess.run([
-                "scp", "-i", priv_key_path, "-o", "StrictHostKeyChecking=accept-new",
-                local_path, f"{USER}@{PUBLIC_IP}:~/projects/videodowload/{folder}/{item}"
-            ], check=True)
+def main() -> None:
+    dirty = run(
+        ["git", "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if dirty:
+        raise RuntimeError("Working tree must be clean before deployment")
 
-print("[+] All files uploaded to VPS successfully!")
+    revision = run(
+        ["git", "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if not revision or any(character not in "0123456789abcdef" for character in revision):
+        raise RuntimeError("Cannot resolve a safe Git revision")
 
-# 3. Build and restart the Docker Compose release on VPS
-remote_setup = """
-set -e
-cd ~/projects/videodowload
-test -f .env || { echo "Remote .env is missing" >&2; exit 1; }
-docker compose up -d --build --remove-orphans
-for i in $(seq 1 30); do
-  if curl --fail --silent --max-time 3 http://127.0.0.1:8001/health >/dev/null; then
-    docker compose ps
-    exit 0
-  fi
-  sleep 2
-done
-docker compose logs --tail=100 video-downloader
+    ec2 = boto3.client("ec2", region_name=REGION)
+    response = ec2.describe_instances(InstanceIds=[INSTANCE_ID])
+    instance = response["Reservations"][0]["Instances"][0]
+    availability_zone = instance["Placement"]["AvailabilityZone"]
+    public_ip = instance.get("PublicIpAddress")
+    if not public_ip:
+        raise RuntimeError("EC2 instance does not have a public IP")
+
+    ssh_dir = Path.home() / ".ssh"
+    public_key_path = ssh_dir / "id_rsa.pub"
+    private_key_path = ssh_dir / "id_rsa"
+    if not public_key_path.is_file() or not private_key_path.is_file():
+        raise RuntimeError("~/.ssh/id_rsa and id_rsa.pub are required")
+
+    eic = boto3.client("ec2-instance-connect", region_name=REGION)
+
+    def authorize_ssh() -> None:
+        eic.send_ssh_public_key(
+            InstanceId=INSTANCE_ID,
+            InstanceOSUser=SSH_USER,
+            SSHPublicKey=public_key_path.read_text(encoding="utf-8").strip(),
+            AvailabilityZone=availability_zone,
+        )
+
+    release_dir = f"{REMOTE_BASE}/releases/{revision}"
+    remote_archive = f"/tmp/video-downloader-{revision}.tar.gz"
+    print(f"[*] Deploying revision {revision[:12]} to {public_ip}")
+
+    with tempfile.TemporaryDirectory(prefix="gendownload-release-") as temporary_dir:
+        archive_path = Path(temporary_dir) / "release.tar.gz"
+        run(
+            [
+                "git",
+                "archive",
+                "--format=tar.gz",
+                f"--output={archive_path}",
+                revision,
+            ]
+        )
+
+        authorize_ssh()
+        run(
+            ssh_args(private_key_path, public_ip)
+            + [f"mkdir -p {REMOTE_BASE}/shared {REMOTE_BASE}/releases {release_dir}"]
+        )
+
+        if os.getenv("DEPLOY_UPLOAD_ENV", "false").lower() in {"true", "1", "yes"}:
+            local_env = Path(".env")
+            if not local_env.is_file():
+                raise RuntimeError("DEPLOY_UPLOAD_ENV is enabled but local .env is missing")
+            run(
+                scp_args(private_key_path)
+                + [str(local_env), f"{SSH_USER}@{public_ip}:{REMOTE_BASE}/shared/.env"]
+            )
+
+        run(
+            scp_args(private_key_path)
+            + [str(archive_path), f"{SSH_USER}@{public_ip}:{remote_archive}"]
+        )
+
+    remote_setup = f"""
+set -eu
+release='{release_dir}'
+base='{REMOTE_BASE}'
+archive='{remote_archive}'
+previous=$(readlink -f "$base/current" 2>/dev/null || true)
+test -f "$base/shared/.env" || {{ echo 'Shared .env is missing' >&2; exit 1; }}
+grep -Eq '^CLOUDFLARE_TUNNEL_TOKEN=.+$' "$base/shared/.env" || {{ echo 'CLOUDFLARE_TUNNEL_TOKEN is missing' >&2; exit 1; }}
+chmod 600 "$base/shared/.env"
+tar -xzf "$archive" -C "$release"
+ln -sfn "$base/shared/.env" "$release/.env"
+mkdir -p "$base/shared/downloads"
+ln -sfn "$base/shared/downloads" "$release/downloads"
+cd "$release"
+if docker compose -p video-downloader up -d --build --remove-orphans; then
+  for i in $(seq 1 30); do
+    if curl --fail --silent --max-time 3 http://127.0.0.1:8001/health >/dev/null; then
+      ln -sfn "$release" "$base/current"
+      rm -f "$archive"
+      docker compose -p video-downloader ps
+      docker compose -p video-downloader logs --tail=30 cloudflared
+      exit 0
+    fi
+    sleep 2
+  done
+fi
+docker compose -p video-downloader logs --tail=100 video-downloader || true
+if test -n "$previous" && test -f "$previous/docker-compose.yml"; then
+  cd "$previous"
+  docker compose -p video-downloader up -d --build --remove-orphans || true
+fi
 exit 1
 """
 
-print("[*] Setting up dependencies & restarting service...")
-# Re-send EIC key just in case
-eic.send_ssh_public_key(
-    InstanceId=INSTANCE_ID,
-    InstanceOSUser=USER,
-    SSHPublicKey=pub_key,
-    AvailabilityZone=AZ,
-)
+    authorize_ssh()
+    result = subprocess.run(
+        ssh_args(private_key_path, public_ip) + [remote_setup],
+        capture_output=True,
+        text=True,
+    )
+    print(result.stdout)
+    if result.returncode != 0:
+        if result.stderr:
+            print(result.stderr)
+        raise RuntimeError(f"Deployment failed with code {result.returncode}")
+    print(f"[+] Deployment {revision[:12]} completed")
 
-res = subprocess.run([
-    "ssh", "-i", priv_key_path, "-o", "StrictHostKeyChecking=accept-new",
-    f"{USER}@{PUBLIC_IP}", remote_setup
-], capture_output=True, text=True)
 
-print("STDOUT:\n", res.stdout)
-if res.stderr:
-    print("STDERR:\n", res.stderr)
-
-if res.returncode == 0:
-    print("\n[🎉] VPS DEPLOYMENT FINISHED 100%!")
-else:
-    print(f"\n[-] Error with code {res.returncode}")
+if __name__ == "__main__":
+    main()

@@ -5,12 +5,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 
 import main
 import lite_main
 from fastapi.testclient import TestClient
-from core.auth import require_admin_api_key, require_api_key
+from core.auth import ApiPrincipal, authenticate_partner_key, require_admin_api_key
 from core.models import BatchDownloadRequest
 from core.ytdlp_runner import check_video_stream
 
@@ -29,6 +29,7 @@ class ApiContractTests(unittest.TestCase):
         lite_paths = lite_main.app.openapi()["paths"]
         self.assertIn("post", lite_paths["/api/extract"])
         self.assertNotIn("/api/v1/jobs", lite_paths)
+        self.assertNotIn("/api/zip", lite_paths)
 
     def test_public_download_models_do_not_expose_filesystem_paths(self):
         schema = main.app.openapi()["components"]["schemas"]
@@ -52,10 +53,25 @@ class ApiContractTests(unittest.TestCase):
             {"API_KEY": "download-secret", "ADMIN_API_KEY": "admin-secret"},
             clear=False,
         ):
-            require_api_key("download-secret", None)
+            principal = authenticate_partner_key("download-secret", None)
+            self.assertEqual(principal.client_id, "default")
             require_admin_api_key("admin-secret", None)
             with self.assertRaises(HTTPException):
                 require_admin_api_key("download-secret", None)
+
+    def test_multiple_partner_keys_resolve_distinct_client_ids(self):
+        with patch.dict(
+            os.environ,
+            {
+                "API_KEY": "legacy-secret",
+                "PARTNER_API_KEYS_JSON": '{"partner-a":"secret-a","partner-b":"secret-b"}',
+                "PARTNER_API_KEYS": "",
+            },
+            clear=False,
+        ):
+            self.assertEqual(authenticate_partner_key("secret-a", None).client_id, "partner-a")
+            self.assertEqual(authenticate_partner_key("secret-b", None).client_id, "partner-b")
+            self.assertEqual(authenticate_partner_key("legacy-secret", None).client_id, "default")
 
     def test_openapi_declares_auth_only_for_protected_contract(self):
         schema = main.app.openapi()
@@ -73,6 +89,31 @@ class ApiContractTests(unittest.TestCase):
         for _ in range(10):
             response = client.get("/api/stream", params={"t": "missing-token"})
             self.assertEqual(response.status_code, 404)
+
+    def test_partner_quota_is_enforced_before_handler(self):
+        client = TestClient(main.app)
+        with patch.dict(os.environ, {"API_KEY": "partner-secret"}, clear=False), patch(
+            "core.auth.partner_api_limiter.check", return_value=(False, 0, 42)
+        ):
+            response = client.post(
+                "/api/v1/download",
+                headers={"X-API-Key": "partner-secret"},
+                json={"url": "https://example.com/video"},
+            )
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers["Retry-After"], "42")
+
+    def test_health_is_degraded_when_required_redis_is_unavailable(self):
+        response = Response()
+        with patch.dict(
+            os.environ,
+            {"TOKEN_STORE_REDIS_REQUIRED": "true", "RATE_LIMIT_REDIS_REQUIRED": "true"},
+            clear=False,
+        ), patch.object(main, "_queue_snapshot", return_value={"available": False}):
+            payload = main.health_check(response)
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["status"], "degraded")
 
     def test_batch_returns_direct_formats_without_filesystem_paths(self):
         response = {
@@ -96,8 +137,10 @@ class ApiContractTests(unittest.TestCase):
         }
         request = BatchDownloadRequest(urls=["https://www.youtube.com/watch?v=abc"])
 
-        with patch.object(main, "extract_batch", return_value=response):
-            result = main.download_batch_videos(request, None)
+        with patch.object(main, "extract_batch", return_value=response), patch.object(
+            main.partner_batch_limiter, "check", return_value=(True, 9, 0)
+        ):
+            result = main.download_batch_videos(request, None, ApiPrincipal("test-partner"))
 
         item = result["downloaded"][0]
         self.assertEqual(
