@@ -729,6 +729,11 @@ def _entry_url(entry: dict) -> str:
     entry_id = str(entry.get("id") or "").strip()
     if "youtube" in extractor and entry_id:
         return f"https://www.youtube.com/watch?v={entry_id}"
+    if "tiktok" in extractor and entry_id:
+        uploader = str(entry.get("uploader") or entry.get("uploader_id") or "").strip().lstrip("@")
+        if uploader:
+            return f"https://www.tiktok.com/@{uploader}/video/{entry_id}"
+        return f"https://www.tiktok.com/video/{entry_id}"
     return ""
 
 
