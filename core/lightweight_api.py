@@ -16,6 +16,7 @@ from core.service import (
     extract_coordinator,
     extract_runtime_snapshot,
     extract_video,
+    invalidate_video_extract,
 )
 from core.stream import (
     DownloadTooLargeError,
@@ -57,6 +58,7 @@ __all__ = [
     "extract_coordinator",
     "_extract_raw",
     "extract_video",
+    "invalidate_video_extract",
     "extract_channel",
     "extract_batch",
     "extract_runtime_snapshot",
