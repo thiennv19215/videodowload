@@ -188,8 +188,19 @@ class ExtractCoordinator:
                 "max_concurrent": max(1, int(os.getenv("MAX_CONCURRENT_EXTRACTS", "4"))),
             }
 
+    def invalidate(self, key: str) -> bool:
+        """Remove one cached extraction so a retry performs real provider work."""
+        with self._lock:
+            return self._cache.pop(key, None) is not None
+
 
 extract_coordinator = ExtractCoordinator()
+
+
+def invalidate_video_extract(url: str) -> bool:
+    """Invalidate the cached single-video extraction for a public source URL."""
+    shaped_url = validate_public_http_url(url, resolve_dns=False)
+    return extract_coordinator.invalidate(f"video:0:{shaped_url}")
 
 
 # ==============================================================================
@@ -391,6 +402,10 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
             "stream",
             {
                 "url": item["url"],
+                "source_url": str(
+                    info.get("_source_url") or info.get("webpage_url") or ""
+                ),
+                "provider": str(info.get("_link_provider") or "yt-dlp"),
                 "headers": {
                     **(info.get("http_headers") or {}),
                     **(item.get("http_headers") or {}),
@@ -482,6 +497,7 @@ def extract_video(
     import core.lightweight_api as _api
     extract_raw_fn = getattr(_api, "_extract_raw", _extract_raw)
     info = extract_raw_fn(url)
+    info["_source_url"] = url
     if info.get("_type") in {"playlist", "multi_video"}:
         raise ExtractError("URL này là channel/playlist; hãy dùng /api/channel")
     if not stream_path.startswith("/"):

@@ -1,4 +1,5 @@
 import mimetypes
+import logging
 import os
 import re
 import secrets
@@ -8,11 +9,13 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from typing import Any, BinaryIO
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, build_opener
 
 from core.security import PublicNetworkRedirectHandler, validate_public_http_url
 
+
+logger = logging.getLogger(__name__)
 # ==============================================================================
 # 1. ERRORS & CONSTANTS
 # ==============================================================================
@@ -98,6 +101,17 @@ class ExpiringTokenStore:
                 raise TokenUseLimitError("Link tải đã vượt quá số lượt sử dụng")
         return payload
 
+    def replace(self, token: str, expected_kind: str, payload: dict) -> None:
+        """Replace a token payload while preserving its expiry and use counter."""
+        clean = str(token or "").strip()
+        with self._lock:
+            self._purge(time.time())
+            item = self._items.get(clean)
+            if item is None or item[1] != expected_kind:
+                raise InvalidTokenError("Token không tồn tại hoặc đã hết hạn")
+            self._items[clean] = (item[0], item[1], dict(payload))
+            self._items.move_to_end(clean)
+
     def backend_name(self) -> str:
         return "memory"
 
@@ -138,6 +152,48 @@ def stream_target(token: str) -> dict:
     return payload
 
 
+def _refresh_stream_payload(
+    token: str,
+    payload: dict,
+    failed_url: str,
+) -> dict | None:
+    """Re-extract a stale media URL once and update the existing delivery token."""
+    source_url = str(payload.get("source_url") or "").strip()
+    if not source_url:
+        return None
+
+    try:
+        import core.lightweight_api as _api
+
+        invalidate_fn = getattr(_api, "invalidate_video_extract")
+        extract_fn = getattr(_api, "extract_video")
+        store = getattr(_api, "token_store", token_store)
+        invalidate_fn(source_url)
+        refreshed = extract_fn(
+            source_url,
+            "http://stream-refresh.invalid",
+            stream_path="/api/stream",
+        )
+        refreshed_url = str(refreshed.get("download_url") or "")
+        refreshed_token = parse_qs(urlparse(refreshed_url).query).get("t", [""])[0]
+        if not refreshed_token:
+            return None
+        fresh_payload = store.get(refreshed_token, "stream")
+        if fresh_payload.get("url") == failed_url:
+            invalidate_fn(source_url)
+            return None
+        store.replace(token, "stream", fresh_payload)
+        return fresh_payload
+    except Exception as exc:  # noqa: BLE001 - refresh failure falls back to original error.
+        logger.warning(
+            "stream refresh failed provider=%s source_host=%s error_type=%s",
+            payload.get("provider") or "unknown",
+            urlparse(source_url).hostname or "unknown",
+            type(exc).__name__,
+        )
+        return None
+
+
 def _safe_attachment_name(title: str, ext: str) -> tuple[str, str]:
     clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(title or "")).strip(" ._")
     clean = re.sub(r"\s+", " ", clean)[:140] or "video"
@@ -175,26 +231,50 @@ def open_stream_proxy(
     opener_fn = getattr(_api, "build_opener", build_opener)
 
     payload = stream_target(token)
-    media_url = validate_fn(payload["url"], resolve_dns=True)
-    request = Request(
-        media_url,
-        headers=_allowed_upstream_headers(payload.get("headers") or {}, range_header),
-    )
     opener = opener_fn(PublicNetworkRedirectHandler())
-    try:
-        response = opener.open(
-            request,
-            timeout=max(5, int(os.getenv("STREAM_UPSTREAM_TIMEOUT_SECONDS", "30"))),
+    response: BinaryIO | None = None
+    for attempt in range(2):
+        media_url = validate_fn(payload["url"], resolve_dns=True)
+        request = Request(
+            media_url,
+            headers=_allowed_upstream_headers(payload.get("headers") or {}, range_header),
         )
-    except HTTPError as exc:
-        if exc.code == 416:
-            raise UpstreamStreamError("Khoảng byte không hợp lệ", status_code=416) from exc
-        raise UpstreamStreamError(
-            f"Nguồn video từ chối tải (HTTP {exc.code})",
-            status_code=502,
-        ) from exc
-    except (URLError, TimeoutError, OSError) as exc:
-        raise UpstreamStreamError("Không thể kết nối nguồn video", status_code=502) from exc
+        try:
+            response = opener.open(
+                request,
+                timeout=max(5, int(os.getenv("STREAM_UPSTREAM_TIMEOUT_SECONDS", "30"))),
+            )
+            break
+        except HTTPError as exc:
+            if exc.code == 416:
+                raise UpstreamStreamError("Khoảng byte không hợp lệ", status_code=416) from exc
+            logger.warning(
+                "upstream stream rejected status=%s host=%s provider=%s refresh_attempt=%s",
+                exc.code,
+                urlparse(media_url).hostname or "unknown",
+                payload.get("provider") or "unknown",
+                attempt,
+            )
+            if attempt == 0 and exc.code in {401, 403, 404, 410, 429}:
+                fresh_payload = _refresh_stream_payload(token, payload, media_url)
+                if fresh_payload is not None:
+                    payload = fresh_payload
+                    continue
+            raise UpstreamStreamError(
+                f"Nguồn video từ chối tải (HTTP {exc.code})",
+                status_code=502,
+            ) from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            logger.warning(
+                "upstream stream connection failed host=%s provider=%s error_type=%s",
+                urlparse(media_url).hostname or "unknown",
+                payload.get("provider") or "unknown",
+                type(exc).__name__,
+            )
+            raise UpstreamStreamError("Không thể kết nối nguồn video", status_code=502) from exc
+
+    if response is None:
+        raise UpstreamStreamError("Không thể kết nối nguồn video", status_code=502)
 
     declared_length = int(response.headers.get("Content-Length") or 0) if response.headers.get("Content-Length", "").isdigit() else None
     if declared_length is not None and declared_length > max_download_bytes():
@@ -221,7 +301,10 @@ def open_stream_proxy(
             "Content-Disposition, Content-Length, Content-Range, Accept-Ranges"
         ),
     }
-    for header_name in ("Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"):
+    # Social CDNs sometimes close early while still advertising the original
+    # Content-Length. Use chunked framing so an incomplete body is reported by
+    # the generator instead of crashing h11 at end-of-message.
+    for header_name in ("Content-Range", "Accept-Ranges", "ETag", "Last-Modified"):
         value = response.headers.get(header_name)
         if value:
             headers[header_name] = value
@@ -240,6 +323,8 @@ def iter_stream_proxy(
     max_duration = max(30.0, float(os.getenv("MAX_STREAM_DURATION_SECONDS", "900")))
     minimum_rate = max(0, int(os.getenv("MIN_STREAM_BYTES_PER_SECOND", "1024")))
     rate_grace = max(10.0, float(os.getenv("STREAM_RATE_GRACE_SECONDS", "30")))
+    raw_expected = str(getattr(response, "headers", {}).get("Content-Length") or "")
+    expected_length = int(raw_expected) if raw_expected.isdigit() else None
     try:
         while True:
             elapsed = time.monotonic() - started
@@ -255,6 +340,11 @@ def iter_stream_proxy(
             if minimum_rate and elapsed >= rate_grace and streamed / elapsed < minimum_rate:
                 raise UpstreamStreamError("Nguồn video truyền dữ liệu quá chậm", status_code=504)
             yield chunk
+        if expected_length is not None and streamed < expected_length:
+            raise UpstreamStreamError(
+                "Nguồn video đóng kết nối trước khi truyền đủ dữ liệu",
+                status_code=502,
+            )
     finally:
         response.close()
         if on_close is not None:
