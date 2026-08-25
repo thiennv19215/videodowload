@@ -293,6 +293,7 @@ class TikTokDownloader(BaseDownloader):
             "--flat-playlist",
             "--playlist-end", str(max(1, limit * 2)),
             "--socket-timeout", "10",
+            "--user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
             "--print", "%(id)s",
             channel_url
         ]
