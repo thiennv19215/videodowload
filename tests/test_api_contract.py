@@ -1,4 +1,5 @@
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -6,6 +7,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import main
+from core.api_key_store import ApiKeyStore
 
 
 class ApiContractTests(unittest.TestCase):
@@ -190,6 +192,58 @@ class ApiContractTests(unittest.TestCase):
                 headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
             )
         self.assertEqual(response.status_code, 200)
+
+    def test_admin_can_issue_use_list_and_revoke_dynamic_key(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = ApiKeyStore(str(Path(temp_dir) / "api_keys.sqlite3"))
+            with patch.dict(
+                os.environ,
+                {"ADMIN_API_KEY": "test-admin-key"},
+                clear=False,
+            ), patch.object(main, "dynamic_api_key_store", store), patch(
+                "core.auth.dynamic_api_key_store", store
+            ):
+                issued_response = self.client.post(
+                    "/v1/admin/api-keys",
+                    headers={"X-API-Key": "test-admin-key"},
+                    json={
+                        "client_id": "service-a",
+                        "description": "Test integration",
+                        "expires_in_days": 30,
+                    },
+                )
+                self.assertEqual(issued_response.status_code, 201)
+                issued = issued_response.json()
+
+                with patch("main.extract_video", return_value=self.fake_result):
+                    use_response = self.client.post(
+                        "/v1/extract",
+                        headers={"X-API-Key": issued["api_key"]},
+                        json={"url": "https://www.tiktok.com/@creator/video/123"},
+                    )
+                self.assertEqual(use_response.status_code, 200)
+
+                list_response = self.client.get(
+                    "/v1/admin/api-keys",
+                    headers={"X-API-Key": "test-admin-key"},
+                )
+                self.assertEqual(list_response.status_code, 200)
+                listed = list_response.json()["items"][0]
+                self.assertNotIn("api_key", listed)
+                self.assertEqual(listed["client_id"], "service-a")
+
+                revoke_response = self.client.delete(
+                    f"/v1/admin/api-keys/{issued['key_id']}",
+                    headers={"X-API-Key": "test-admin-key"},
+                )
+                self.assertEqual(revoke_response.status_code, 200)
+
+                rejected_response = self.client.post(
+                    "/v1/extract",
+                    headers={"X-API-Key": issued["api_key"]},
+                    json={"url": "https://www.tiktok.com/@creator/video/123"},
+                )
+                self.assertEqual(rejected_response.status_code, 401)
 
 
 if __name__ == "__main__":

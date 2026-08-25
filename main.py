@@ -15,7 +15,13 @@ from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
-from core.auth import require_api_key
+from core.api_key_store import (
+    ApiKeyCapacityError,
+    ApiKeyStoreDisabledError,
+    ApiKeyStoreError,
+    dynamic_api_key_store,
+)
+from core.auth import require_admin_api_key, require_api_key
 from core.lightweight_api import (
     DownloadTooLargeError,
     ExtractError,
@@ -32,6 +38,7 @@ from core.lightweight_api import (
     release_stream_slot,
 )
 from core.models import (
+    ApiKeyCreateRequest,
     BatchDownloadRequest,
     ChannelRequest,
     ExtractRequest,
@@ -162,6 +169,7 @@ def health():
         "delivery_mode": "proxy_stream",
         "health_scope": "process_and_memory_store",
         "upstream_platforms_checked": False,
+        "dynamic_api_keys": "sqlite" if dynamic_api_key_store.enabled else "disabled",
         "extract": runtime,
     }
     return JSONResponse(status_code=200 if memory_store_ok else 503, content=payload)
@@ -332,6 +340,57 @@ def list_channel_items(req: ChannelRequest):
         return extract_channel(req.url, req.limit)
     except ExtractError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post(
+    "/v1/admin/api-keys",
+    status_code=201,
+    tags=["Administration"],
+    summary="Cấp API key động",
+    dependencies=[Depends(require_admin_api_key)],
+)
+def create_dynamic_api_key(req: ApiKeyCreateRequest):
+    try:
+        return dynamic_api_key_store.issue(
+            client_id=req.client_id,
+            description=req.description,
+            expires_in_days=req.expires_in_days,
+        )
+    except ApiKeyCapacityError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ApiKeyStoreDisabledError, ApiKeyStoreError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get(
+    "/v1/admin/api-keys",
+    tags=["Administration"],
+    summary="Liệt kê API key động",
+    dependencies=[Depends(require_admin_api_key)],
+)
+def list_dynamic_api_keys(include_inactive: bool = True):
+    try:
+        return {
+            "items": dynamic_api_key_store.list_keys(include_inactive=include_inactive),
+        }
+    except (ApiKeyStoreDisabledError, ApiKeyStoreError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.delete(
+    "/v1/admin/api-keys/{key_id}",
+    tags=["Administration"],
+    summary="Thu hồi API key động",
+    dependencies=[Depends(require_admin_api_key)],
+)
+def revoke_dynamic_api_key(key_id: str):
+    try:
+        revoked = dynamic_api_key_store.revoke(key_id)
+    except (ApiKeyStoreDisabledError, ApiKeyStoreError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if not revoked:
+        raise HTTPException(status_code=404, detail="API key không tồn tại hoặc đã bị thu hồi")
+    return {"key_id": key_id, "status": "revoked"}
 
 
 @app.post("/v1/telegram/webhook", tags=["Telegram"], summary="Webhook nhận update từ Telegram Bot")

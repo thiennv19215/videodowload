@@ -40,6 +40,10 @@ X-API-Key: <API_KEY>
 Authorization: Bearer <API_KEY>
 ```
 
+Key tích hợp có thể được cấp và thu hồi động qua nhóm endpoint `/v1/admin/api-keys`.
+Các endpoint quản trị này dùng `ADMIN_API_KEY` riêng; plaintext của key mới chỉ được trả
+một lần khi cấp.
+
 ---
 
 ## 3. Danh sách Endpoints Chuẩn hoá theo Platform

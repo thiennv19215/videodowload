@@ -142,8 +142,11 @@ grep -Eq '^CLOUDFLARE_TUNNEL_TOKEN=.+$' "$base/shared/.env" || {{ echo 'CLOUDFLA
 chmod 600 "$base/shared/.env"
 tar -xzf "$archive" -C "$release"
 ln -sfn "$base/shared/.env" "$release/.env"
-mkdir -p "$base/shared/downloads"
+mkdir -p "$base/shared/downloads" "$base/shared/state"
+sudo chown 10001:10001 "$base/shared/state"
+sudo chmod 700 "$base/shared/state"
 ln -sfn "$base/shared/downloads" "$release/downloads"
+ln -sfn "$base/shared/state" "$release/state"
 cd "$release"
 if test -n "$legacy_dir" && test "$legacy_dir" != "$release" && test -f "$legacy_dir/docker-compose.yml"; then
   (cd "$legacy_dir" && docker compose -p "$legacy_project" down || true)

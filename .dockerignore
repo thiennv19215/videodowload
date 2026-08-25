@@ -6,6 +6,7 @@ venv
 __pycache__
 *.pyc
 downloads
+state
 cookies
 test_eic.py
 deploy_to_vps.py

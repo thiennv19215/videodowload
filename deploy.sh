@@ -24,6 +24,7 @@ fi
 
 # 3. Tạo thư mục downloads
 mkdir -p downloads
+mkdir -p state
 
 # 4. Kiểm tra Docker & Docker Compose
 COMPOSE_CMD=()
@@ -35,6 +36,8 @@ fi
 
 if [ ${#COMPOSE_CMD[@]} -gt 0 ]; then
     echo "[3/5] Phát hiện Docker & Docker Compose -> Triển khai dạng Docker Container..."
+    sudo chown -R 10001:10001 state
+    sudo chmod 700 state
     "${COMPOSE_CMD[@]}" up -d --build --remove-orphans
     echo "✅ Container đã khởi chạy thành công!"
 else

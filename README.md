@@ -155,6 +155,8 @@ nếu health check thất bại, script thử khởi động lại release trư�
 | `/api/v1/download` | `POST` | Alias deprecated cho client backend cũ |
 | `https://download.meohd.io.vn/v1/channel` | `POST` | Backend API liệt kê video kênh |
 | `https://download.meohd.io.vn/v1/batch-download` | `POST` | Backend API extract hàng loạt |
+| `/v1/admin/api-keys` | `POST/GET` | Cấp và liệt kê API key động bằng khóa admin |
+| `/v1/admin/api-keys/{key_id}` | `DELETE` | Thu hồi API key động |
 | `/docs` | `GET` | Swagger UI tương tác trực tiếp |
 
 ### API nhẹ tương thích kiểu GenDownload
@@ -285,6 +287,35 @@ Client có thể gửi một trong hai header sau:
 ```http
 X-API-Key: <API_KEY>
 Authorization: Bearer <API_KEY>
+```
+
+### Cấp và thu hồi API key động
+
+Production lưu hash của key trong SQLite tại volume `state`; không lưu plaintext và không
+dùng Redis. `ADMIN_API_KEY` chỉ dùng cho API quản trị và phải khác `API_KEY`.
+
+Cấp key có thời hạn 90 ngày:
+
+```bash
+curl -X POST "https://download.meohd.io.vn/v1/admin/api-keys" \
+  -H "X-API-Key: $ADMIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":"service-a","description":"Backend service A","expires_in_days":90}'
+```
+
+Response trả trường `api_key` đúng một lần; cần lưu ngay vào secret manager của client.
+Các lần liệt kê sau chỉ trả `key_id`, `key_prefix`, trạng thái và thời hạn:
+
+```bash
+curl "https://download.meohd.io.vn/v1/admin/api-keys" \
+  -H "X-API-Key: $ADMIN_API_KEY"
+```
+
+Thu hồi key:
+
+```bash
+curl -X DELETE "https://download.meohd.io.vn/v1/admin/api-keys/<key_id>" \
+  -H "X-API-Key: $ADMIN_API_KEY"
 ```
 
 Endpoint khuyến nghị cho đối tác, chỉ `url` là bắt buộc:

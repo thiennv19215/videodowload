@@ -30,7 +30,8 @@ RUN python -m pip install --no-cache-dir --upgrade pip==26.2.1 setuptools==83.0.
 COPY --chown=appuser:appuser . .
 
 # Tạo thư mục lưu trữ video download
-RUN mkdir -p /app/downloads && chown -R appuser:appuser /app/downloads
+RUN mkdir -p /app/downloads /app/state \
+    && chown -R appuser:appuser /app/downloads /app/state
 
 # Mở port dịch vụ
 EXPOSE 8001

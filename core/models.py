@@ -115,6 +115,25 @@ class ChannelRequest(BaseModel):
         return validate_public_http_url(value, resolve_dns=False)
 
 
+class ApiKeyCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: str = Field(
+        ...,
+        min_length=2,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]+$",
+        description="Định danh backend được cấp key",
+    )
+    description: str = Field("", max_length=200)
+    expires_in_days: Optional[int] = Field(
+        None,
+        ge=1,
+        le=3650,
+        description="Số ngày hiệu lực; bỏ trống nếu không tự hết hạn",
+    )
+
+
 class UserMetadata(BaseModel):
     id: str = ""
     username: str = ""
