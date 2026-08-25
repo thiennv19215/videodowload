@@ -4,7 +4,7 @@ import os
 import re
 from urllib.request import Request, build_opener
 
-from core.providers.base import BaseLinkProvider, LinkProviderError
+from core.providers.base import BaseProvider, ProviderError
 from core.security import (
     DOUYIN_HOSTS,
     PublicNetworkRedirectHandler,
@@ -15,8 +15,8 @@ from core.security import (
 logger = logging.getLogger(__name__)
 
 
-class DouyinLinkProvider(BaseLinkProvider):
-    """Provider Douyin chuyên biệt: bóc tách video Douyin no-watermark chất lượng cao."""
+class DouyinProvider(BaseProvider):
+    """Bộ bóc tách chuyên biệt cho Douyin: video HD không watermark, ảnh bìa, tác giả."""
 
     name = "douyin"
     platform = "douyin"
@@ -28,13 +28,11 @@ class DouyinLinkProvider(BaseLinkProvider):
 
     def extract(self, url: str) -> dict:
         clean_url = validate_public_http_url(url, resolve_dns=True)
-        # 1. Lấy Video ID từ URL trực tiếp hoặc qua redirect link ngắn
         item_id = ""
         match = re.search(r"/video/(\d+)", clean_url) or re.search(r"itemId=(\d+)", clean_url)
         if match:
             item_id = match.group(1)
         else:
-            # Resolve link rút gọn như v.douyin.com
             req = Request(
                 clean_url,
                 headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X)"},
@@ -51,10 +49,10 @@ class DouyinLinkProvider(BaseLinkProvider):
                     if match:
                         item_id = match.group(1)
             except Exception as exc:
-                raise LinkProviderError(f"Không phân giải được link Douyin: {exc}") from exc
+                raise ProviderError(f"Không phân giải được link Douyin: {exc}") from exc
 
         if not item_id:
-            raise LinkProviderError("Không tìm thấy ID video Douyin hợp lệ")
+            raise ProviderError("Không tìm thấy ID video Douyin hợp lệ")
 
         api_url = f"https://api.amemv.com/aweme/v1/feed/?aweme_id={item_id}"
         api_url = validate_public_http_url(api_url, resolve_dns=True)
@@ -70,7 +68,7 @@ class DouyinLinkProvider(BaseLinkProvider):
             with opener.open(request, timeout=10) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except Exception as exc:
-            raise LinkProviderError(f"Douyin API không phản hồi: {exc}") from exc
+            raise ProviderError(f"Douyin API không phản hồi: {exc}") from exc
 
         aweme_list = payload.get("aweme_list") if isinstance(payload, dict) else []
         item = None
@@ -83,7 +81,7 @@ class DouyinLinkProvider(BaseLinkProvider):
                 item = aweme_list[0]
 
         if not item:
-            raise LinkProviderError("Không tìm thấy video Douyin hoặc video đã bị xóa/đặt riêng tư")
+            raise ProviderError("Không tìm thấy video Douyin hoặc video đã bị xóa/đặt riêng tư")
 
         title = str(item.get("desc") or "")
         author = item.get("author") if isinstance(item.get("author"), dict) else {}
@@ -132,7 +130,7 @@ class DouyinLinkProvider(BaseLinkProvider):
             )
 
         if not clean_formats:
-            raise LinkProviderError("Không trích xuất được luồng tải video Douyin")
+            raise ProviderError("Không trích xuất được luồng tải video Douyin")
 
         return {
             "id": str(item_id),
@@ -158,3 +156,10 @@ class DouyinLinkProvider(BaseLinkProvider):
             },
             "_link_provider": self.name,
         }
+
+    def can_handle_channel(self, url: str) -> bool:
+        return self.can_handle(url)
+
+
+# Alias tương thích cũ
+DouyinLinkProvider = DouyinProvider

@@ -60,7 +60,7 @@ class LinkProviderRegistryTests(unittest.TestCase):
                 "https://www.tiktok.com/@creator/video/7597879142901697799"
             )
 
-        self.assertEqual(result["_link_provider"], "ssstik")
+        self.assertEqual(result["_link_provider"], "tiktok")
         self.assertEqual(result["id"], "7597879142901697799")
         self.assertEqual(result["caption"], "Caption #demo @friend")
         self.assertEqual(result["_user"]["username"], "creator")

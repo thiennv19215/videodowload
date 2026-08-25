@@ -6,7 +6,7 @@ import re
 from urllib.parse import urlencode, urljoin
 from urllib.request import Request, build_opener
 
-from core.providers.base import BaseLinkProvider, LinkProviderError
+from core.providers.base import BaseProvider, ProviderError
 from core.security import (
     TIKTOK_HOSTS,
     PublicNetworkRedirectHandler,
@@ -17,15 +17,15 @@ from core.security import (
 logger = logging.getLogger(__name__)
 
 
-class SssTikLinkProvider(BaseLinkProvider):
-    """Luồng TikTok ưu tiên cho VPS: bóc link trực tiếp từ SSSTik."""
+class TikTokProvider(BaseProvider):
+    """Bộ bóc tách chuyên biệt cho TikTok: video không logo, avatar, thumbnail HD."""
 
-    name = "ssstik"
+    name = "tiktok"
     platform = "tiktok"
     parallel_group = "tiktok-direct"
 
     def can_handle(self, url: str) -> bool:
-        enabled = os.getenv("ENABLE_SSSTIK_PROVIDER", "true").lower() in {"true", "1", "yes"}
+        enabled = os.getenv("ENABLE_TIKTOK_PROVIDER", os.getenv("ENABLE_SSSTIK_PROVIDER", "true")).lower() in {"true", "1", "yes"}
         return enabled and url_matches_hosts(url, TIKTOK_HOSTS)
 
     @staticmethod
@@ -56,7 +56,7 @@ class SssTikLinkProvider(BaseLinkProvider):
             ) as response:
                 body = response.read().decode("utf-8", errors="ignore")
         except Exception as exc:
-            raise LinkProviderError(f"SSSTik không phản hồi hợp lệ: {exc}") from exc
+            raise ProviderError(f"TikTok provider không phản hồi: {exc}") from exc
 
         links = re.findall(
             r'href="([^"]+)"[^>]*class="[^"]*download[^"]*"',
@@ -65,14 +65,14 @@ class SssTikLinkProvider(BaseLinkProvider):
         )
         unique_links = list(dict.fromkeys(urljoin("https://ssstik.io/", item) for item in links))
         if not unique_links:
-            raise LinkProviderError("SSSTik không trả link video")
+            raise ProviderError("TikTok provider không tìm thấy link tải video")
 
         formats = []
         for index, link in enumerate(unique_links, start=1):
             is_audio = "audio" in link.lower() or "mp3" in link.lower()
             formats.append(
                 {
-                    "format_id": f"ssstik-audio-{index}" if is_audio else f"ssstik-{index}",
+                    "format_id": f"tiktok-audio-{index}" if is_audio else f"tiktok-{index}",
                     "format_note": "Audio" if is_audio else "No watermark",
                     "url": link,
                     "ext": "mp3" if is_audio else "mp4",
@@ -180,3 +180,32 @@ class SssTikLinkProvider(BaseLinkProvider):
             },
             "_link_provider": self.name,
         }
+
+    def can_handle_channel(self, url: str) -> bool:
+        return self.can_handle(url)
+
+    def extract_channel(self, url: str, limit: int = 30) -> dict | None:
+        import yt_dlp
+        options = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": "in_playlist",
+            "playlistend": max(1, limit),
+            "socket_timeout": max(5, int(os.getenv("EXTRACT_SOCKET_TIMEOUT_SECONDS", "15"))),
+            "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
+        }
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=False)
+                if isinstance(info, dict):
+                    info["_link_provider"] = self.name
+                    return info
+        except Exception as exc:
+            logger.warning("TikTok channel extraction error: %s", exc)
+            return None
+        return None
+
+
+# Alias tương thích cũ
+SssTikLinkProvider = TikTokProvider

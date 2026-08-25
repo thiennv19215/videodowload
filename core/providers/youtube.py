@@ -4,15 +4,15 @@ from typing import Any
 
 import yt_dlp
 
-from core.providers.base import BaseLinkProvider, LinkProviderError
+from core.providers.base import BaseProvider, ProviderError
 from core.security import YOUTUBE_HOSTS, url_matches_hosts
 from core.ytdlp_options import apply_ytdlp_access_options
 
 logger = logging.getLogger(__name__)
 
 
-class YouTubeLinkProvider(BaseLinkProvider):
-    """Provider YouTube chuyên biệt cho video thường, Shorts và playlist."""
+class YouTubeProvider(BaseProvider):
+    """Bộ bóc tách chuyên biệt cho YouTube: Video thường, Shorts, Kênh và Playlist."""
 
     name = "youtube"
     platform = "youtube"
@@ -36,8 +36,37 @@ class YouTubeLinkProvider(BaseLinkProvider):
             with yt_dlp.YoutubeDL(options) as ydl:
                 info = ydl.extract_info(url, download=False)
         except Exception as exc:
-            raise LinkProviderError(f"YouTube không bóc được link: {exc}") from exc
+            raise ProviderError(f"YouTube không bóc được link: {exc}") from exc
         if not isinstance(info, dict):
-            raise LinkProviderError("YouTube không trả metadata hợp lệ")
+            raise ProviderError("YouTube không trả metadata hợp lệ")
         info["_link_provider"] = self.name
         return info
+
+    def can_handle_channel(self, url: str) -> bool:
+        enabled = os.getenv("ENABLE_YOUTUBE_PROVIDER", "true").lower() in {"true", "1", "yes"}
+        return enabled and url_matches_hosts(url, YOUTUBE_HOSTS)
+
+    def extract_channel(self, url: str, limit: int = 30) -> dict | None:
+        options: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": "in_playlist",
+            "playlistend": max(1, limit),
+            "socket_timeout": max(5, int(os.getenv("EXTRACT_SOCKET_TIMEOUT_SECONDS", "15"))),
+            "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
+        }
+        apply_ytdlp_access_options(options, url)
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=False)
+        except Exception as exc:
+            raise ProviderError(f"YouTube không quét được kênh: {exc}") from exc
+        if not isinstance(info, dict):
+            raise ProviderError("YouTube không trả metadata kênh hợp lệ")
+        info["_link_provider"] = self.name
+        return info
+
+
+# Alias tương thích cũ
+YouTubeLinkProvider = YouTubeProvider

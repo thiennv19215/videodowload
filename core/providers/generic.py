@@ -4,16 +4,16 @@ from typing import Any
 
 import yt_dlp
 
-from core.providers.base import BaseLinkProvider, LinkProviderError
+from core.providers.base import BaseProvider, ProviderError
 from core.ytdlp_options import apply_ytdlp_access_options
 
 logger = logging.getLogger(__name__)
 
 
-class YtDlpLinkProvider(BaseLinkProvider):
-    """Fallback tổng quát cho mọi nền tảng yt-dlp hỗ trợ."""
+class GenericProvider(BaseProvider):
+    """Bộ bóc tách tổng quát cho mọi nền tảng khác qua yt-dlp."""
 
-    name = "yt-dlp"
+    name = "generic"
     platform = "generic"
 
     def can_handle(self, url: str) -> bool:
@@ -33,8 +33,36 @@ class YtDlpLinkProvider(BaseLinkProvider):
             with yt_dlp.YoutubeDL(options) as ydl:
                 info = ydl.extract_info(url, download=False)
         except Exception as exc:
-            raise LinkProviderError(f"yt-dlp không bóc được link: {exc}") from exc
+            raise ProviderError(f"Generic provider không bóc được link: {exc}") from exc
         if not isinstance(info, dict):
-            raise LinkProviderError("yt-dlp không trả metadata hợp lệ")
+            raise ProviderError("Generic provider không trả metadata hợp lệ")
         info["_link_provider"] = self.name
         return info
+
+    def can_handle_channel(self, url: str) -> bool:
+        return True
+
+    def extract_channel(self, url: str, limit: int = 30) -> dict | None:
+        options: dict[str, Any] = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "extract_flat": "in_playlist",
+            "playlistend": max(1, limit),
+            "socket_timeout": max(5, int(os.getenv("EXTRACT_SOCKET_TIMEOUT_SECONDS", "15"))),
+            "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
+        }
+        apply_ytdlp_access_options(options, url)
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=False)
+        except Exception as exc:
+            raise ProviderError(f"Generic provider không quét được playlist: {exc}") from exc
+        if not isinstance(info, dict):
+            raise ProviderError("Generic provider không trả metadata playlist hợp lệ")
+        info["_link_provider"] = self.name
+        return info
+
+
+# Alias tương thích cũ
+YtDlpLinkProvider = GenericProvider

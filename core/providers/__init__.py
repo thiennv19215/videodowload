@@ -1,12 +1,28 @@
-from core.providers.base import BaseLinkProvider, LinkProviderError
-from core.providers.douyin import DouyinLinkProvider
-from core.providers.facebook import FacebookLinkProvider
-from core.providers.generic import YtDlpLinkProvider
-from core.providers.registry import LinkProviderRegistry, default_link_providers
-from core.providers.tiktok import SssTikLinkProvider
-from core.providers.youtube import YouTubeLinkProvider
+from core.providers.base import BaseLinkProvider, BaseProvider, LinkProviderError, ProviderError
+from core.providers.douyin import DouyinLinkProvider, DouyinProvider
+from core.providers.facebook import FacebookLinkProvider, FacebookProvider
+from core.providers.generic import GenericProvider, YtDlpLinkProvider
+from core.providers.registry import (
+    LinkProviderRegistry,
+    ProviderRegistry,
+    default_link_providers,
+    default_providers,
+)
+from core.providers.tiktok import SssTikLinkProvider, TikTokProvider
+from core.providers.youtube import YouTubeLinkProvider, YouTubeProvider
 
 __all__ = [
+    # Tên trực quan chuẩn mới
+    "BaseProvider",
+    "ProviderError",
+    "ProviderRegistry",
+    "TikTokProvider",
+    "DouyinProvider",
+    "FacebookProvider",
+    "YouTubeProvider",
+    "GenericProvider",
+    "default_providers",
+    # Aliases tương thích cũ
     "BaseLinkProvider",
     "LinkProviderError",
     "LinkProviderRegistry",

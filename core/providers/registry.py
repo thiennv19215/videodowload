@@ -3,39 +3,39 @@ import os
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from core.providers.base import BaseLinkProvider, LinkProviderError
-from core.providers.douyin import DouyinLinkProvider
-from core.providers.facebook import FacebookLinkProvider
-from core.providers.generic import YtDlpLinkProvider
-from core.providers.tiktok import SssTikLinkProvider
-from core.providers.youtube import YouTubeLinkProvider
+from core.providers.base import BaseProvider, ProviderError
+from core.providers.douyin import DouyinProvider
+from core.providers.facebook import FacebookProvider
+from core.providers.generic import GenericProvider
+from core.providers.tiktok import TikTokProvider
+from core.providers.youtube import YouTubeProvider
 
 logger = logging.getLogger(__name__)
 _provider_executor = ThreadPoolExecutor(
     max_workers=max(2, int(os.getenv("LINK_PROVIDER_WORKERS", "8"))),
-    thread_name_prefix="link-provider",
+    thread_name_prefix="provider-worker",
 )
 
 
-class LinkProviderRegistry:
-    """Registry có thứ tự ưu tiên, cho phép thêm nhiều bên tích hợp tải."""
+class ProviderRegistry:
+    """Registry quản lý thứ tự ưu tiên và điều phối các bộ bóc tách nền tảng."""
 
-    def __init__(self, providers: Iterable[BaseLinkProvider] | None = None) -> None:
+    def __init__(self, providers: Iterable[BaseProvider] | None = None) -> None:
         self.providers = list(
             providers
             or [
-                SssTikLinkProvider(),
-                DouyinLinkProvider(),
-                FacebookLinkProvider(),
-                YouTubeLinkProvider(),
-                YtDlpLinkProvider(),
+                TikTokProvider(),
+                DouyinProvider(),
+                FacebookProvider(),
+                YouTubeProvider(),
+                GenericProvider(),
             ]
         )
 
-    def register(self, provider: BaseLinkProvider, priority: int = 0) -> None:
+    def register(self, provider: BaseProvider, priority: int = 0) -> None:
         self.providers.insert(max(0, priority), provider)
 
-    def candidates(self, url: str) -> list[BaseLinkProvider]:
+    def candidates(self, url: str) -> list[BaseProvider]:
         return [provider for provider in self.providers if provider.can_handle(url)]
 
     def extract(self, url: str) -> dict:
@@ -59,32 +59,32 @@ class LinkProviderRegistry:
                     try:
                         info = future.result()
                         if not isinstance(info, dict):
-                            raise LinkProviderError("Provider trả dữ liệu không hợp lệ")
+                            raise ProviderError("Provider trả dữ liệu không hợp lệ")
                         info.setdefault("_link_provider", item.name)
                         for pending in futures:
                             if pending is not future:
                                 pending.cancel()
                         return info
                     except Exception as exc:
-                        logger.warning("Link provider %s failed: %s", item.name, exc)
+                        logger.warning("Provider %s failed: %s", item.name, exc)
                         failures.append(item.name)
                 continue
 
             try:
                 info = provider.extract(url)
                 if not isinstance(info, dict):
-                    raise LinkProviderError("Provider trả dữ liệu không hợp lệ")
+                    raise ProviderError("Provider trả dữ liệu không hợp lệ")
                 info.setdefault("_link_provider", provider.name)
                 return info
             except Exception as exc:
-                logger.warning("Link provider %s failed: %s", provider.name, exc)
+                logger.warning("Provider %s failed: %s", provider.name, exc)
                 failures.append(provider.name)
         detail = ", ".join(dict.fromkeys(failures)) or "không có provider phù hợp"
-        raise LinkProviderError(f"Không thể bóc link tải; provider thất bại: {detail}")
+        raise ProviderError(f"Không thể bóc link tải; provider thất bại: {detail}")
 
     def extract_channel(self, url: str, limit: int = 30) -> dict | None:
         for provider in self.providers:
-            if hasattr(provider, "can_handle_channel") and provider.can_handle_channel(url):
+            if provider.can_handle_channel(url):
                 try:
                     result = provider.extract_channel(url, limit=limit)
                     if isinstance(result, dict) and result.get("entries"):
@@ -100,4 +100,8 @@ class LinkProviderRegistry:
         ]
 
 
-default_link_providers = LinkProviderRegistry()
+default_providers = ProviderRegistry()
+
+# Alias tương thích cũ
+LinkProviderRegistry = ProviderRegistry
+default_link_providers = default_providers
