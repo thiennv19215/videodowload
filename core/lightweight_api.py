@@ -64,8 +64,17 @@ def classify_extract_error(exc: Exception, url: str = "") -> ExtractError:
 
     err_str = str(exc).lower()
 
-    # 1. Video không tồn tại / Đã bị xóa
-    if any(k in err_str for k in ("not found", "404", "does not exist", "video unavailable", "video has been removed", "deleted", "no video found", "không tìm thấy", "unexpected response from webpage request")):
+    # 1. Kênh không tồn tại / không tìm thấy user ID
+    if any(k in err_str for k in ("unable to extract secondary user id", "unable to recognize tab", "user not found", "account not found", "no public videos", "không có video", "channel not found")):
+        return ExtractError(
+            message="Không tìm thấy kênh/tài khoản này hoặc kênh chưa có video công khai nào",
+            code="channel_not_found",
+            status_code=404,
+            detail=str(exc),
+        )
+
+    # 2. Video không tồn tại / Đã bị xóa
+    if any(k in err_str for k in ("not found", "404", "does not exist", "video unavailable", "video has been removed", "deleted", "no video found", "không tìm thấy", "unexpected response from webpage request", "provider thất bại")):
         return ExtractError(
             message="Video không tồn tại hoặc đã bị tác giả gỡ bỏ khỏi nền tảng",
             code="video_not_found",
@@ -73,21 +82,12 @@ def classify_extract_error(exc: Exception, url: str = "") -> ExtractError:
             detail=str(exc),
         )
 
-    # 2. Video riêng tư / Yêu cầu đăng nhập / Bản quyền
+    # 3. Video riêng tư / Yêu cầu đăng nhập / Bản quyền
     if any(k in err_str for k in ("private", "riêng tư", "sign in", "login required", "confirm your age", "members-only", "forbidden", "403", "copyright")):
         return ExtractError(
             message="Video đang ở chế độ riêng tư, giới hạn người xem hoặc yêu cầu đăng nhập",
             code="video_private_or_restricted",
             status_code=403,
-            detail=str(exc),
-        )
-
-    # 3. Kênh không hợp lệ / không có video công khai
-    if any(k in err_str for k in ("unable to recognize tab", "user not found", "account not found", "no public videos", "không có video")):
-        return ExtractError(
-            message="Không tìm thấy kênh hoặc kênh chưa có video công khai nào",
-            code="channel_not_found",
-            status_code=404,
             detail=str(exc),
         )
 
