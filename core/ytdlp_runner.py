@@ -6,6 +6,9 @@ import sys
 from dataclasses import dataclass
 from typing import List, Tuple, Optional
 
+from core.security import detect_video_platform
+from core.user_agents import get_random_mobile_user_agent
+
 COMBINED_MP4_FORMAT = "best[ext=mp4][vcodec!=none][acodec!=none]"
 SPLIT_AV_FORMAT = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio"
 
@@ -86,7 +89,7 @@ def run_ytdlp_download(
     cookies_file: Optional[str] = None,
     merge_output_format: Optional[str] = None,
 ) -> YtDlpRunResult:
-    """Thực thi yt-dlp tải video có giới hạn thời gian chạy và thu dọn tiến trình."""
+    """Thực thi yt-dlp tải video có giới hạn thời gian chạy, cấu hình proxy, cookie và thu dọn tiến trình."""
     cmd = [
         sys.executable, "-m", "yt_dlp",
         "--no-playlist",
@@ -103,12 +106,37 @@ def run_ytdlp_download(
         cmd.extend(["--match-filter", f"duration <= {max_duration}"])
     if merge_output_format:
         cmd.extend(["--merge-output-format", merge_output_format])
-    if user_agent:
-        cmd.extend(["--user-agent", user_agent])
+
+    # Proxy cấu hình dùng chung
+    proxy = os.getenv("YTDLP_PROXY", "").strip()
+    if proxy:
+        cmd.extend(["--proxy", proxy])
+
+    # Tự động xoay Mobile User-Agent cho TikTok nếu không truyền
+    platform = detect_video_platform(url)
+    effective_ua = user_agent
+    if not effective_ua and platform == "tiktok":
+        effective_ua = get_random_mobile_user_agent()
+    if effective_ua:
+        cmd.extend(["--user-agent", effective_ua])
+
     if referer:
         cmd.extend(["--referer", referer])
-    if cookies_file and os.path.exists(cookies_file) and os.path.getsize(cookies_file) > 10:
-        cmd.extend(["--cookies", cookies_file])
+
+    # Chọn file cookie ưu tiên: tham số truyền vào > YouTube cookie riêng > YTDLP cookie chung
+    resolved_cookie = cookies_file
+    if not resolved_cookie or not os.path.isfile(resolved_cookie):
+        if platform == "youtube":
+            yt_cookie = os.getenv("YOUTUBE_COOKIES_FILE", "").strip()
+            if yt_cookie and os.path.isfile(yt_cookie):
+                resolved_cookie = yt_cookie
+        if not resolved_cookie or not os.path.isfile(resolved_cookie):
+            common_cookie = os.getenv("YTDLP_COOKIES_FILE", "").strip()
+            if common_cookie and os.path.isfile(common_cookie):
+                resolved_cookie = common_cookie
+
+    if resolved_cookie and os.path.isfile(resolved_cookie) and os.path.getsize(resolved_cookie) > 10:
+        cmd.extend(["--cookies", resolved_cookie])
 
     cmd.append(url)
 
