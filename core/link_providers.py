@@ -1,3 +1,4 @@
+import base64
 import html
 import json
 import logging
@@ -103,10 +104,63 @@ class SssTikLinkProvider(BaseLinkProvider):
             flags=re.IGNORECASE | re.DOTALL,
         )
         caption = self._plain_text(title_match.group(1)) if title_match else ""
+
+        # Thumbnail (Cover image)
+        thumbnail = None
+        thumb_match = re.search(r'background-image:\s*url\(([^)]+)\)', body, re.IGNORECASE)
+        if thumb_match:
+            raw_thumb = thumb_match.group(1).strip("'\" \t\r\n")
+            if "/p/" in raw_thumb:
+                try:
+                    b64_part = raw_thumb.split("/p/", 1)[1].split("?", 1)[0]
+                    b64_part += "=" * (-len(b64_part) % 4)
+                    decoded = base64.b64decode(b64_part).decode("utf-8", errors="ignore")
+                    thumbnail = decoded if decoded.startswith("http") else raw_thumb
+                except Exception:
+                    thumbnail = raw_thumb
+            else:
+                thumbnail = raw_thumb
+
+        # Author name & Avatar
+        display_name = ""
+        author_match = re.search(r'<h2[^>]*>(.*?)</h2>', body, flags=re.IGNORECASE | re.DOTALL)
+        if author_match:
+            display_name = self._plain_text(author_match.group(1))
+
+        avatar_url = None
+        avatar_match = re.search(r'<img[^>]*class="[^"]*result_author[^"]*"[^>]*src="([^"]+)"', body, re.IGNORECASE)
+        if avatar_match:
+            raw_avatar = avatar_match.group(1).strip("'\" \t\r\n")
+            if not display_name:
+                alt_match = re.search(r'alt="([^"]+)"', avatar_match.group(0), re.IGNORECASE)
+                if alt_match:
+                    display_name = self._plain_text(alt_match.group(1))
+            if "/a/" in raw_avatar:
+                try:
+                    b64_part = raw_avatar.split("/a/", 1)[1].split("?", 1)[0]
+                    b64_part += "=" * (-len(b64_part) % 4)
+                    decoded = base64.b64decode(b64_part).decode("utf-8", errors="ignore")
+                    avatar_url = decoded if decoded.startswith("http") else raw_avatar
+                except Exception:
+                    avatar_url = raw_avatar
+            else:
+                avatar_url = raw_avatar
+
+        # Video ID & Username
         video_match = re.search(r"/video/(\d+)", url)
-        user_match = re.search(r"/@([\w.]+)", url, flags=re.UNICODE)
         video_id = video_match.group(1) if video_match else ""
+        if not video_id:
+            for lk in unique_links:
+                vid_in_link = re.search(r"/ssstik/(\d+)", lk)
+                if vid_in_link:
+                    video_id = vid_in_link.group(1)
+                    break
+
+        user_match = re.search(r"/@([\w.]+)", url, flags=re.UNICODE)
         username = user_match.group(1) if user_match else ""
+        if not display_name:
+            display_name = username
+
         formats = [
             {
                 "format_id": f"ssstik-{index}",
@@ -127,16 +181,19 @@ class SssTikLinkProvider(BaseLinkProvider):
             "title": caption,
             "caption": caption,
             "description": caption,
+            "thumbnail": thumbnail,
             "extractor_key": "TikTok",
-            "uploader": username,
+            "uploader": display_name or username,
             "uploader_id": username,
-            "channel": username,
+            "channel": display_name or username,
             "channel_url": f"https://www.tiktok.com/@{username}" if username else None,
             "webpage_url": url,
             "formats": formats,
             "_user": {
+                "id": video_id,
                 "username": username,
-                "display_name": username,
+                "display_name": display_name or username,
+                "avatar_url": avatar_url,
                 "profile_url": f"https://www.tiktok.com/@{username}" if username else None,
             },
             "_link_provider": self.name,
