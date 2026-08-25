@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from core.rate_limit import DistributedFixedWindowRateLimiter, FixedWindowRateLimiter
+from core.rate_limit import FixedWindowRateLimiter
 
 
 class RateLimitTests(unittest.TestCase):
@@ -22,9 +22,9 @@ class RateLimitTests(unittest.TestCase):
             self.assertTrue(limiter.check("client-a")[0])
             self.assertTrue(limiter.check("client-b")[0])
 
-    def test_distributed_limiter_uses_memory_backend_for_lite(self):
-        limiter = DistributedFixedWindowRateLimiter("TEST_LIMIT", 1, "test")
-        with patch.dict(os.environ, {"RATE_LIMIT_BACKEND": "memory", "TEST_LIMIT": "1"}):
+    def test_configured_limiter_uses_process_memory(self):
+        limiter = FixedWindowRateLimiter("TEST_LIMIT", 1)
+        with patch.dict(os.environ, {"TEST_LIMIT": "1"}):
             self.assertTrue(limiter.check("client-a")[0])
             self.assertFalse(limiter.check("client-a")[0])
 

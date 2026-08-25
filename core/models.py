@@ -88,25 +88,6 @@ class BatchDownloadRequest(BaseModel):
         return [validate_public_http_url(value, resolve_dns=False) for value in values]
 
 
-class DownloadJobRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    url: str = Field(..., description="URL video công khai cần tải")
-    idempotency_key: Optional[str] = Field(
-        None,
-        min_length=1,
-        max_length=128,
-        description="Khóa chống tạo job trùng từ client",
-    )
-
-    @field_validator("url")
-    @classmethod
-    def validate_url_shape(cls, value: str) -> str:
-        from core.security import validate_public_http_url
-
-        return validate_public_http_url(value, resolve_dns=False)
-
-
 class ExtractRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -216,16 +197,3 @@ class BatchDownloadResponse(BaseModel):
     total_failed: int
     downloaded: List[BatchExtractItem] = Field(default_factory=list)
     failed: List[BatchFailure] = Field(default_factory=list)
-
-
-class JobStatusResponse(BaseModel):
-    job_id: str
-    status: str
-    platform: str = "generic"
-    stage: str
-    created_at: Optional[str] = None
-    started_at: Optional[str] = None
-    ended_at: Optional[str] = None
-    status_url: Optional[str] = None
-    result: Optional[DownloadResponse] = None
-    error: Optional[str] = None

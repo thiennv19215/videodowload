@@ -44,7 +44,7 @@ class TelegramBotTests(unittest.TestCase):
             "uploader": "TikToker",
             "platform": "tiktok",
             "duration": 15,
-            "download_url": "https://api.meohd.io.vn/v1/stream?t=abc",
+            "download_url": "https://download.meohd.io.vn/v1/stream?t=abc",
         }
         mock_send_video.return_value = {"ok": True}
         message = {

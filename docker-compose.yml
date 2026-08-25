@@ -1,6 +1,6 @@
 services:
   video-downloader:
-    image: video-downloader-service:1.8.0
+    image: video-downloader-service:2.0.0
     build:
       context: .
       dockerfile: Dockerfile
@@ -27,17 +27,14 @@ services:
     env_file:
       - .env
     environment:
-      - PORT=8001
-      - REDIS_URL=
-      - RATE_LIMIT_BACKEND=memory
-      - RATE_LIMIT_REDIS_REQUIRED=false
-      - TOKEN_STORE_REDIS_REQUIRED=false
-      - MAX_CONCURRENT_EXTRACTS=20
-      - MAX_CONCURRENT_STREAMS=30
-      - STREAM_QUEUE_WAIT_SECONDS=15
-      - PUBLIC_RATE_LIMIT_PER_MINUTE=120
-      - PUBLIC_STREAM_RATE_LIMIT_PER_MINUTE=120
-      - MAX_GLOBAL_BATCH_WORKERS=20
+      PORT: "8001"
+      TRUST_PROXY_HEADERS: "true"
+      MAX_CONCURRENT_EXTRACTS: "20"
+      MAX_CONCURRENT_STREAMS: "30"
+      STREAM_QUEUE_WAIT_SECONDS: "15"
+      PUBLIC_RATE_LIMIT_PER_MINUTE: "120"
+      PUBLIC_STREAM_RATE_LIMIT_PER_MINUTE: "120"
+      MAX_GLOBAL_BATCH_WORKERS: "20"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
       interval: 30s

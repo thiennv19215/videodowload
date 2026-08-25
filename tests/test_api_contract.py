@@ -10,7 +10,17 @@ import main
 
 class ApiContractTests(unittest.TestCase):
     def setUp(self):
+        self.env = patch.dict(
+            os.environ,
+            {
+                "API_KEY": "test-api-key",
+            },
+            clear=False,
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
         self.client = TestClient(main.app)
+        self.api_headers = {"X-API-Key": "test-api-key"}
         self.fake_result = {
             "video_id": "demo-1",
             "webpage_url": "https://www.tiktok.com/@creator/video/123",
@@ -65,6 +75,9 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("/api/v1/stream", paths)
         self.assertIn("/v1/stream", paths)
         self.assertIn("/health", paths)
+        security_schemes = main.app.openapi()["components"]["securitySchemes"]
+        self.assertIn("ApiKeyAuth", security_schemes)
+        self.assertTrue(paths["/v1/extract"]["post"]["security"])
 
     def test_health_check(self):
         response = self.client.get("/health")
@@ -81,7 +94,11 @@ class ApiContractTests(unittest.TestCase):
 
     def test_canonical_download_video(self):
         with patch("main.extract_video", return_value=self.fake_result):
-            response = self.client.post("/v1/download", json={"url": "https://www.tiktok.com/@creator/video/123"})
+            response = self.client.post(
+                "/v1/download",
+                json={"url": "https://www.tiktok.com/@creator/video/123"},
+                headers=self.api_headers,
+            )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["title"], "Sample Video")
             self.assertEqual(response.json()["platform"], "tiktok")
@@ -91,6 +108,7 @@ class ApiContractTests(unittest.TestCase):
             response = self.client.post(
                 "/v1/tiktok/download",
                 json={"url": "https://www.tiktok.com/@creator/video/123"},
+                headers=self.api_headers,
             )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["title"], "Sample Video")
@@ -99,6 +117,7 @@ class ApiContractTests(unittest.TestCase):
         response = self.client.post(
             "/v1/tiktok/download",
             json={"url": "https://www.facebook.com/reel/123456"},
+            headers=self.api_headers,
         )
         self.assertEqual(response.status_code, 422)
         detail = response.json()["detail"]
@@ -119,9 +138,58 @@ class ApiContractTests(unittest.TestCase):
             response = self.client.post(
                 "/v1/batch",
                 json={"urls": ["https://www.tiktok.com/@creator/video/123"], "max_workers": 2},
+                headers=self.api_headers,
             )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["total_downloaded"], 1)
+
+    def test_backend_route_rejects_missing_api_key(self):
+        response = self.client.post(
+            "/v1/extract",
+            json={"url": "https://www.tiktok.com/@creator/video/123"},
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_public_extract_route_does_not_require_api_key(self):
+        with patch("main.extract_video", return_value=self.fake_result):
+            response = self.client.post(
+                "/api/extract",
+                json={"url": "https://www.tiktok.com/@creator/video/123"},
+            )
+        self.assertEqual(response.status_code, 200)
+
+    def test_telegram_webhook_is_disabled_in_polling_mode(self):
+        with patch.object(main.telegram_bot, "token", "test-token"), patch.object(
+            main.telegram_bot, "mode", "polling"
+        ):
+            response = self.client.post("/v1/telegram/webhook", json={})
+        self.assertEqual(response.status_code, 409)
+
+    def test_telegram_webhook_requires_secret(self):
+        with patch.dict(
+            os.environ,
+            {"TELEGRAM_WEBHOOK_SECRET": "test-webhook-secret"},
+            clear=False,
+        ), patch.object(main.telegram_bot, "token", "test-token"), patch.object(
+            main.telegram_bot, "mode", "webhook"
+        ):
+            response = self.client.post("/v1/telegram/webhook", json={})
+        self.assertEqual(response.status_code, 401)
+
+    def test_telegram_webhook_accepts_configured_secret(self):
+        with patch.dict(
+            os.environ,
+            {"TELEGRAM_WEBHOOK_SECRET": "test-webhook-secret"},
+            clear=False,
+        ), patch.object(main.telegram_bot, "token", "test-token"), patch.object(
+            main.telegram_bot, "mode", "webhook"
+        ), patch.object(main.telegram_bot, "submit_message", return_value=True):
+            response = self.client.post(
+                "/v1/telegram/webhook",
+                json={"message": {"chat": {"id": 1}, "text": "/start"}},
+                headers={"X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret"},
+            )
+        self.assertEqual(response.status_code, 200)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
 import copy
-import json
 import logging
 import mimetypes
 import os
@@ -8,29 +7,23 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable, Iterator
 from concurrent.futures import (
     FIRST_COMPLETED,
     Future,
     ThreadPoolExecutor,
-    TimeoutError as FutureTimeoutError,
     wait,
 )
+from concurrent.futures import (
+    TimeoutError as FutureTimeoutError,
+)
 from datetime import datetime, timezone
-from typing import Any, BinaryIO, Callable, Dict, Iterable, Iterator, Optional
+from typing import Any, BinaryIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, build_opener
 
 import yt_dlp
-
-try:
-    from redis import Redis
-    from redis.exceptions import RedisError
-except ImportError:  # Lite image intentionally runs without Redis.
-    Redis = None
-
-    class RedisError(Exception):
-        pass
 
 from core.http_download import DownloadTooLargeError, max_download_bytes
 from core.link_providers import LinkProviderError, default_link_providers
@@ -39,8 +32,8 @@ from core.security import (
     detect_video_platform,
     validate_public_http_url,
 )
-from core.user_agents import get_random_mobile_headers, get_random_mobile_user_agent
-
+from core.user_agents import get_random_mobile_headers
+from core.ytdlp_options import apply_ytdlp_access_options, ytdlp_access_snapshot
 
 logger = logging.getLogger(__name__)
 _batch_executor = ThreadPoolExecutor(
@@ -148,31 +141,12 @@ class ExtractCoordinator:
 
 
 class ExpiringTokenStore:
-    """Kho token TTL dùng Redis khi có, RAM khi chạy bản lite/local."""
+    """Kho token TTL trong RAM cho kiến trúc một process."""
 
-    def __init__(self, redis_url: Optional[str] = None) -> None:
+    def __init__(self) -> None:
         self._items: OrderedDict[str, tuple[float, str, dict]] = OrderedDict()
         self._use_counts: dict[str, int] = {}
         self._lock = threading.Lock()
-        self._redis_url = (
-            os.getenv("REDIS_URL", "").strip()
-            if redis_url is None
-            else str(redis_url).strip()
-        )
-        self._redis = None
-        self._redis_suspended_until = 0.0
-        if self._redis_url and Redis is not None:
-            self._redis = Redis.from_url(
-                self._redis_url,
-                socket_connect_timeout=2,
-                socket_timeout=2,
-                health_check_interval=30,
-                decode_responses=True,
-            )
-
-    @staticmethod
-    def _redis_key(token: str) -> str:
-        return f"video-downloader:delivery-token:{token}"
 
     def _purge(self, now: float) -> None:
         expired = [token for token, item in self._items.items() if item[0] <= now]
@@ -183,67 +157,19 @@ class ExpiringTokenStore:
         while len(self._items) >= max_items:
             self._items.popitem(last=False)
 
-    def issue(self, kind: str, payload: dict, ttl_seconds: Optional[int] = None) -> str:
+    def issue(self, kind: str, payload: dict, ttl_seconds: int | None = None) -> str:
         ttl = ttl_seconds or max(60, int(os.getenv("LIGHTWEIGHT_TOKEN_TTL_SECONDS", "900")))
         token = secrets.token_urlsafe(18)
-        if self._redis is not None:
-            try:
-                if time.monotonic() < self._redis_suspended_until:
-                    raise RedisError("token store connection is cooling down")
-                serialized = json.dumps(
-                    {"kind": kind, "payload": payload},
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                    default=str,
-                )
-                self._redis.setex(self._redis_key(token), ttl, serialized)
-                return token
-            except RedisError as exc:
-                self._redis_suspended_until = time.monotonic() + 30
-                if os.getenv("TOKEN_STORE_REDIS_REQUIRED", "false").lower() in {
-                    "true",
-                    "1",
-                    "yes",
-                }:
-                    raise ExtractError("Không thể tạo link tải do Redis gián đoạn") from exc
-                logger.warning("Redis token store unavailable; using process memory: %s", exc)
         with self._lock:
             self._purge(time.time())
             self._items[token] = (time.time() + ttl, kind, payload)
             self._use_counts[token] = 0
         return token
 
-    @staticmethod
-    def _redis_use_key(token: str) -> str:
-        return f"video-downloader:delivery-token-uses:{token}"
-
     def get(self, token: str, expected_kind: str) -> dict:
         clean = str(token or "").strip()
         if not clean:
             raise InvalidTokenError("Token không tồn tại hoặc đã hết hạn")
-        if self._redis is not None:
-            try:
-                if time.monotonic() < self._redis_suspended_until:
-                    raise RedisError("token store connection is cooling down")
-                raw = self._redis.get(self._redis_key(clean))
-                if raw:
-                    item = json.loads(raw)
-                    if item.get("kind") != expected_kind or not isinstance(
-                        item.get("payload"), dict
-                    ):
-                        raise InvalidTokenError("Token không đúng loại")
-                    return dict(item["payload"])
-            except InvalidTokenError:
-                raise
-            except (RedisError, json.JSONDecodeError, TypeError) as exc:
-                self._redis_suspended_until = time.monotonic() + 30
-                if os.getenv("TOKEN_STORE_REDIS_REQUIRED", "false").lower() in {
-                    "true",
-                    "1",
-                    "yes",
-                }:
-                    raise InvalidTokenError("Không thể đọc link tải do Redis gián đoạn") from exc
-                logger.warning("Redis token lookup unavailable; checking process memory: %s", exc)
         with self._lock:
             now = time.time()
             self._purge(now)
@@ -254,38 +180,12 @@ class ExpiringTokenStore:
             return dict(item[2])
 
     def reserve_use(self, token: str, expected_kind: str, max_uses: int) -> dict:
-        """Đọc token và giữ một lượt dùng; Redis INCR bảo đảm an toàn khi nhiều worker."""
+        """Đọc token và giữ một lượt dùng an toàn giữa các thread trong process."""
         clean = str(token or "").strip()
         payload = self.get(clean, expected_kind)
         limit = int(max_uses)
         if limit <= 0:
             return payload
-
-        if self._redis is not None:
-            try:
-                token_key = self._redis_key(clean)
-                if self._redis.exists(token_key):
-                    use_key = self._redis_use_key(clean)
-                    count = int(self._redis.incr(use_key))
-                    if count == 1:
-                        ttl = int(self._redis.ttl(token_key))
-                        if ttl > 0:
-                            self._redis.expire(use_key, ttl)
-                        else:
-                            self._redis.delete(use_key)
-                            raise InvalidTokenError("Token không tồn tại hoặc đã hết hạn")
-                    if count > limit:
-                        raise TokenUseLimitError("Link tải đã vượt quá số lượt sử dụng")
-                    return payload
-            except InvalidTokenError:
-                raise
-            except (RedisError, TypeError, ValueError) as exc:
-                if os.getenv("TOKEN_STORE_REDIS_REQUIRED", "false").lower() in {
-                    "true",
-                    "1",
-                    "yes",
-                }:
-                    raise InvalidTokenError("Không thể xác thực lượt tải do Redis gián đoạn") from exc
 
         with self._lock:
             self._purge(time.time())
@@ -298,7 +198,10 @@ class ExpiringTokenStore:
         return payload
 
     def backend_name(self) -> str:
-        return "redis" if self._redis is not None else "memory"
+        return "memory"
+
+    def healthcheck(self) -> dict[str, Any]:
+        return {"ok": True, "backend": "memory"}
 
 
 token_store = ExpiringTokenStore()
@@ -318,7 +221,7 @@ def release_stream_slot() -> None:
     _stream_slots.release()
 
 
-def _ydl_options(*, flat_playlist: bool = False, limit: Optional[int] = None, url: str = "") -> dict:
+def _ydl_options(*, flat_playlist: bool = False, limit: int | None = None, url: str = "") -> dict:
     options: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -332,13 +235,10 @@ def _ydl_options(*, flat_playlist: bool = False, limit: Optional[int] = None, ur
         options["http_headers"] = get_random_mobile_headers()
     if limit:
         options["playlistend"] = limit
-    cookie_file = os.getenv("YTDLP_COOKIES_FILE", "").strip()
-    if cookie_file and os.path.isfile(cookie_file):
-        options["cookiefile"] = cookie_file
-    return options
+    return apply_ytdlp_access_options(options, url)
 
 
-def _extract_raw(url: str, *, flat_playlist: bool = False, limit: Optional[int] = None) -> dict:
+def _extract_raw(url: str, *, flat_playlist: bool = False, limit: int | None = None) -> dict:
     shaped_url = validate_public_http_url(url, resolve_dns=False)
     cache_key = f"{'channel' if flat_playlist else 'video'}:{limit or 0}:{shaped_url}"
     ttl = max(
@@ -374,7 +274,7 @@ def _extract_raw(url: str, *, flat_playlist: bool = False, limit: Optional[int] 
     return extract_coordinator.run(cache_key, _produce, ttl)
 
 
-def _number(value: Any) -> Optional[int]:
+def _number(value: Any) -> int | None:
     try:
         return int(value) if value is not None else None
     except (TypeError, ValueError):
@@ -419,7 +319,7 @@ def _mentions(*texts: str) -> list[str]:
     return _text_items([f"@{item.lstrip('@')}" for item in candidates])
 
 
-def _published_at(info: dict) -> Optional[str]:
+def _published_at(info: dict) -> str | None:
     timestamp = _number(_first_not_none(info.get("timestamp"), info.get("release_timestamp")))
     if timestamp is not None:
         try:
@@ -489,7 +389,7 @@ def _format_score(item: dict) -> tuple:
     )
 
 
-def _format_kind(item: dict) -> Optional[str]:
+def _format_kind(item: dict) -> str | None:
     has_video = str(item.get("vcodec") or "none").lower() != "none"
     has_audio = str(item.get("acodec") or "none").lower() != "none"
     if has_video and has_audio:
@@ -600,11 +500,11 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
 
 def extract_video(
     url: str,
-    base_url: Optional[str] = None,
+    base_url: str | None = None,
     stream_path: str = "/api/stream",
 ) -> dict:
     resolved_base_url = (
-        (base_url or os.getenv("PUBLIC_BASE_URL") or os.getenv("BACKEND_API_BASE_URL") or "https://api.meohd.io.vn")
+        (base_url or os.getenv("PUBLIC_BASE_URL") or os.getenv("BACKEND_API_BASE_URL") or "https://download.meohd.io.vn")
         .strip()
         .rstrip("/")
     )
@@ -717,7 +617,9 @@ def extract_runtime_snapshot() -> dict:
     return {
         **extract_coordinator.snapshot(),
         "delivery_token_backend": token_store.backend_name(),
+        "delivery_token_store": token_store.healthcheck(),
         "providers": default_link_providers.snapshot(),
+        "youtube_access": ytdlp_access_snapshot(),
     }
 
 
@@ -816,7 +718,7 @@ def _safe_attachment_name(title: str, ext: str) -> tuple[str, str]:
     return ascii_name, utf8_name
 
 
-def _allowed_upstream_headers(headers: dict, range_header: Optional[str]) -> dict:
+def _allowed_upstream_headers(headers: dict, range_header: str | None) -> dict:
     allowed = {
         str(key): str(value)
         for key, value in (headers or {}).items()
@@ -836,7 +738,7 @@ def _allowed_upstream_headers(headers: dict, range_header: Optional[str]) -> dic
 
 def open_stream_proxy(
     token: str,
-    range_header: Optional[str] = None,
+    range_header: str | None = None,
 ) -> tuple[BinaryIO, int, dict]:
     """Mở upstream đã ký token và chuẩn bị headers cho StreamingResponse."""
     payload = stream_target(token)
@@ -896,7 +798,7 @@ def open_stream_proxy(
 
 def iter_stream_proxy(
     response: BinaryIO,
-    on_close: Optional[Callable[[], None]] = None,
+    on_close: Callable[[], None] | None = None,
 ) -> Iterator[bytes]:
     streamed = 0
     byte_limit = max_download_bytes()

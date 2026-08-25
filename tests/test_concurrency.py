@@ -1,4 +1,5 @@
 import concurrent.futures
+import os
 import time
 import unittest
 from unittest.mock import patch
@@ -78,12 +79,21 @@ class ConcurrencyBenchmarkTests(unittest.TestCase):
 
         def _call_extract(index: int):
             url = f"https://www.tiktok.com/@creator/video/{1000000000000000 + index}"
-            return self.client.post("/v1/tiktok/download", json={"url": url})
+            return self.client.post(
+                "/v1/tiktok/download",
+                json={"url": url},
+                headers={"X-API-Key": "test-api-key"},
+            )
 
-        with patch("main.extract_video", return_value=fake_result):
-            with concurrent.futures.ThreadPoolExecutor(max_workers=20) as executor:
-                futures = [executor.submit(_call_extract, i) for i in range(20)]
-                responses = [f.result() for f in concurrent.futures.as_completed(futures)]
+        with patch.dict(
+            os.environ,
+            {"API_KEY": "test-api-key"},
+            clear=False,
+        ), patch("main.extract_video", return_value=fake_result), concurrent.futures.ThreadPoolExecutor(
+            max_workers=20
+        ) as executor:
+            futures = [executor.submit(_call_extract, i) for i in range(20)]
+            responses = [f.result() for f in concurrent.futures.as_completed(futures)]
 
         self.assertEqual(len(responses), 20)
         status_codes = [r.status_code for r in responses]

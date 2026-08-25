@@ -149,22 +149,18 @@ nếu health check thất bại, script thử khởi động lại release trư�
 | `/api/extract` | `POST` | Bóc metadata và danh sách format, không tải file về VPS |
 | `/api/stream?t=...` | `GET` | Stream video qua backend, hỗ trợ Range và tên file tải xuống |
 | `/api/channel` | `POST` | Liệt kê video trong channel/playlist/profile bằng flat extraction |
-| `https://api.meohd.io.vn/v1/{platform}/download` | `POST` | Alias backend theo platform |
-| `https://api.meohd.io.vn/v1/extract` | `POST` | Contract backend chính; tự nhận diện platform |
-| `https://api.meohd.io.vn/v1/stream?t=...` | `GET` | Stream token backend, hỗ trợ Range |
-| `/api/v1/ip-status` | `GET` | Xem chi tiết IP hiện tại và cấu hình xoay IP |
-| `/api/v1/rotate-ip` | `POST` | Kích hoạt đổi Public IP ngay lập tức |
+| `https://download.meohd.io.vn/v1/{platform}/download` | `POST` | Alias backend theo platform |
+| `https://download.meohd.io.vn/v1/extract` | `POST` | Contract backend chính; tự nhận diện platform |
+| `https://download.meohd.io.vn/v1/stream?t=...` | `GET` | Stream token backend, hỗ trợ Range |
 | `/api/v1/download` | `POST` | Alias deprecated cho client backend cũ |
-| `https://api.meohd.io.vn/v1/channel/videos` | `POST` | Backend API liệt kê video kênh |
-| `https://api.meohd.io.vn/v1/batch-download` | `POST` | Backend API extract hàng loạt |
-| `https://api.meohd.io.vn/v1/jobs` | `POST` | Backend API tạo job extract nền |
-| `https://api.meohd.io.vn/v1/jobs/{job_id}` | `GET/DELETE` | Xem hoặc hủy job backend |
+| `https://download.meohd.io.vn/v1/channel` | `POST` | Backend API liệt kê video kênh |
+| `https://download.meohd.io.vn/v1/batch-download` | `POST` | Backend API extract hàng loạt |
 | `/docs` | `GET` | Swagger UI tương tác trực tiếp |
 
 ### API nhẹ tương thích kiểu GenDownload
 
 Các endpoint `/api/extract`, `/api/stream`, `/api/channel` và `/health`
-không yêu cầu API key. Backend khác gọi hostname riêng `api.meohd.io.vn` với prefix `/v1`
+không yêu cầu API key. Backend khác gọi hostname riêng `download.meohd.io.vn` với prefix `/v1`
 và API key; các alias cũ vẫn được giữ trong giai đoạn chuyển đổi.
 
 ```bash
@@ -262,30 +258,26 @@ PUBLIC_RATE_LIMIT_PER_MINUTE=60
 
 ### Chạy chế độ Lite
 
-Chế độ Lite chỉ chạy FastAPI + provider TikTok + yt-dlp fallback, không cài FFmpeg và không
-khởi động Redis, worker và volume downloads:
+Chế độ Lite chỉ chạy FastAPI + provider TikTok + yt-dlp fallback và không cài FFmpeg:
 
 ```bash
 docker compose -f docker-compose.lite.yml up -d --build
 ```
 
-Chế độ đầy đủ cũ vẫn dùng `docker-compose.yml`. Lite phù hợp khi frontend chỉ cần metadata
-và stream qua cùng process; không dùng Lite nếu cần các endpoint quản trị AWS hoặc job RQ cũ.
+Production dùng `docker-compose.yml` với đúng một process API. Token stream, cache và rate
+limit đều nằm trong RAM; restart container sẽ làm các token đang còn TTL mất hiệu lực.
 
 ---
 
 ## Xác thực API
 
-Các endpoint `https://api.meohd.io.vn/v1/*` (trừ URL stream có token) và `/files/*` yêu cầu API key.
-Endpoint quản trị IP dùng khóa admin riêng.
+Các endpoint `https://download.meohd.io.vn/v1/*` yêu cầu API key, ngoại trừ `/v1/stream`
+dùng token ngắn hạn và `/v1/telegram/webhook` dùng secret riêng của Telegram.
 Có thể cấu hình nhiều khóa backend bằng `BACKEND_API_KEYS_JSON`; quota được tính riêng theo
-`client_id` và lưu trong Redis. `API_KEY` vẫn hoạt động như client `default` để tương thích cũ.
-
-Tự động đổi Elastic IP mặc định bị tắt (`ENABLE_AUTO_IP_ROTATION=false`) để tránh làm thay đổi địa chỉ ingress của chính API. Chỉ bật khi service nằm sau một ingress ổn định hoặc dùng cơ chế egress phù hợp.
+`client_id` trong bộ nhớ process. `API_KEY` vẫn hoạt động như client `default` để tương thích cũ.
 
 ```ini
 API_KEY=mot-chuoi-bi-mat-dai-va-ngau-nhien
-ADMIN_API_KEY=mot-chuoi-quan-tri-khac
 ```
 
 Client có thể gửi một trong hai header sau:
@@ -298,7 +290,7 @@ Authorization: Bearer <API_KEY>
 Endpoint khuyến nghị cho đối tác, chỉ `url` là bắt buộc:
 
 ```bash
-curl -X POST "https://api.meohd.io.vn/v1/extract" \
+curl -X POST "https://download.meohd.io.vn/v1/extract" \
   -H "Content-Type: application/json" \
   -H "X-API-Key: $API_KEY" \
   -d '{"url":"https://www.facebook.com/share/v/VIDEO_ID/","platform":"facebook"}'
@@ -311,7 +303,7 @@ nếu hint hoặc platform trên alias path không khớp URL. Các route
 giữ deprecated trong giai đoạn chuyển đổi.
 
 Request download chỉ nhận `url`. Service không lưu hoặc upload file và luôn trả
-`download_url` thuộc backend; URL provider chỉ tồn tại trong token TTL ở Redis.
+`download_url` thuộc backend; URL provider chỉ tồn tại trong token TTL ở RAM.
 
 Các giới hạn vận hành có thể cấu hình trong `.env`:
 
@@ -338,46 +330,25 @@ Production chạy `cloudflared` cùng Docker network với API. Cổng `8001` ch
 `127.0.0.1` trên VPS; người dùng truy cập qua domain HTTPS của Cloudflare.
 
 ```ini
-PUBLIC_BASE_URL=https://dowload.meohd.io.vn
-BACKEND_API_BASE_URL=https://api.meohd.io.vn
+PUBLIC_BASE_URL=https://download.meohd.io.vn
+BACKEND_API_BASE_URL=https://download.meohd.io.vn
 CLOUDFLARE_TUNNEL_TOKEN=<tunnel-token>
 ```
 
 Trong Cloudflare Dashboard, cấu hình Published application:
 
-- Public hostname: `dowload.meohd.io.vn`
+- Public hostname: `download.meohd.io.vn`
 - Service type: `HTTP`
 - Service URL: `video-downloader:8001`
 
 Không dùng `localhost:8001` ở đây vì `cloudflared` chạy trong container riêng. Token là
 secret, chỉ lưu trong `.env` mode `600` trên VPS và phải rotate nếu bị lộ.
 
-### Tải nền bằng Redis/RQ
+### Trạng thái trong bộ nhớ
 
-`POST https://api.meohd.io.vn/v1/extract` chỉ extract đồng bộ. Với tải nền, dùng job API
-để đưa bước extract vào Redis/RQ:
-
-```bash
-curl -X POST "https://api.meohd.io.vn/v1/jobs" \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: $API_KEY" \
-  -d '{"url":"https://www.youtube.com/watch?v=VIDEO_ID","idempotency_key":"request-123"}'
-```
-
-API trả HTTP 202 cùng `job_id`. Dùng endpoint sau để lấy trạng thái:
-
-```bash
-curl "https://api.meohd.io.vn/v1/jobs/<job_id>" \
-  -H "X-API-Key: $API_KEY"
-```
-
-TikTok dùng queue/worker `tiktok` riêng, YouTube dùng queue/worker `youtube` riêng.
-Facebook, Douyin và generic dùng worker nhanh chung. Vì vậy một provider chậm không chặn
-toàn bộ nguồn còn lại. Có thể tăng worker bằng:
-
-```bash
-docker compose up -d --scale download-worker-tiktok=3 --scale download-worker-fast=3 --scale download-worker-youtube=2
-```
+Service không yêu cầu Redis hoặc worker nền. Compose production luôn chạy một worker Uvicorn
+để token stream, cache extract và rate limit dùng chung một vùng nhớ. Không tăng `--workers`
+nếu chưa thay kiến trúc lưu trạng thái.
 
 ---
 
@@ -399,22 +370,6 @@ ENABLE_TIKWM_PROVIDER=true
 TIKTOK_TIKWM_API_URL=https://www.tikwm.com/api/
 TIKTOK_TIKWM_USER_POSTS_API_URL=https://www.tikwm.com/api/user/posts
 TIKTOK_PROVIDER_TIMEOUT_SECONDS=10
-```
-
----
-
-### Test xoay IP thủ công qua cURL:
-```bash
-curl -X POST "http://localhost:8001/api/v1/rotate-ip?force=true" \
-  -H "X-API-Key: $ADMIN_API_KEY"
-```
-Response:
-```json
-{
-  "success": true,
-  "old_ip": "54.255.80.16",
-  "new_ip": "13.212.110.45",
-  "new_allocation_id": "eipalloc-0abcd1234ef",
-  "rotation_applied": true
-}
+YTDLP_PROXY=
+YOUTUBE_COOKIES_FILE=
 ```

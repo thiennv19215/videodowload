@@ -1,31 +1,34 @@
-import os
+import hmac
 import logging
+import os
 import secrets
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
+from core.auth import require_api_key
 from core.lightweight_api import (
+    DownloadTooLargeError,
     ExtractError,
     InvalidTokenError,
     TokenUseLimitError,
-    DownloadTooLargeError,
     UpstreamStreamError,
+    acquire_stream_slot,
     extract_batch,
     extract_channel,
     extract_runtime_snapshot,
     extract_video,
     iter_stream_proxy,
     open_stream_proxy,
-    acquire_stream_slot,
     release_stream_slot,
 )
 from core.models import (
@@ -35,10 +38,13 @@ from core.models import (
     ExtractResponse,
     PlatformExtractRequest,
 )
-from core.rate_limit import RateLimitUnavailableError, public_api_limiter, public_stream_limiter
-from core.security import detect_video_platform
+from core.rate_limit import (
+    RateLimitUnavailableError,
+    public_api_limiter,
+    public_stream_limiter,
+)
+from core.security import detect_video_platform, resolve_client_ip
 from core.telegram_bot import telegram_bot
-
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 safe_access_logger = logging.getLogger("gendownload.access")
@@ -49,10 +55,20 @@ if not safe_access_logger.handlers:
     safe_access_logger.addHandler(safe_access_handler)
 safe_access_logger.propagate = False
 
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    telegram_bot.start()
+    try:
+        yield
+    finally:
+        telegram_bot.stop()
+
+
 app = FastAPI(
     title="Video Downloader API",
-    description="API chuẩn hoá bóc tách & stream proxy video đa nền tảng (TikTok, Facebook, YouTube, Douyin, v.v.), không worker hoặc Redis.",
+    description="API chuẩn hoá bóc tách và stream proxy video đa nền tảng, chạy một process không cần Redis.",
     version="2.0.0",
+    lifespan=lifespan,
 )
 
 cors_origins = [
@@ -62,7 +78,7 @@ cors_origins = [
 ]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=cors_origins or ["*"],
+    allow_origins=cors_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -83,10 +99,11 @@ async def safe_access_log(request: Request, call_next):
         return response
     finally:
         safe_access_logger.info(
-            "%s path=%s status=%s client_id=public request_id=%s duration_ms=%s",
+            "%s path=%s status=%s client_id=%s request_id=%s duration_ms=%s",
             request.method,
             request.url.path,
             status_code,
+            getattr(request.state, "api_client_id", "public"),
             request_id,
             int((time.monotonic() - started) * 1000),
         )
@@ -95,9 +112,15 @@ async def safe_access_log(request: Request, call_next):
 @app.middleware("http")
 async def limit_public_extract_requests(request: Request, call_next):
     path = request.url.path
-    if path.startswith(("/api/extract", "/v1/", "/api/v1/", "/api/channel", "/api/stream")):
-        client_host = request.client.host if request.client else "unknown"
-        is_stream_request = path in {"/api/stream", "/api/v1/stream", "/v1/stream"}
+    is_stream_request = path in {"/api/stream", "/api/v1/stream", "/v1/stream"}
+    is_public_api_request = path in {"/api/extract", "/api/channel", "/api/batch"}
+    if is_stream_request or is_public_api_request:
+        peer_host = request.client.host if request.client else "unknown"
+        client_host = resolve_client_ip(
+            peer_host,
+            cf_connecting_ip=request.headers.get("CF-Connecting-IP", ""),
+            x_forwarded_for=request.headers.get("X-Forwarded-For", ""),
+        )
         limiter = public_stream_limiter if is_stream_request else public_api_limiter
         try:
             allowed, remaining, retry_after = limiter.check(client_host)
@@ -130,13 +153,18 @@ def homepage():
 
 @app.get("/health", tags=["System"])
 def health():
-    return {
-        "ok": True,
-        "status": "healthy",
+    runtime = extract_runtime_snapshot()
+    memory_store_ok = bool(runtime.get("delivery_token_store", {}).get("ok"))
+    payload = {
+        "ok": memory_store_ok,
+        "status": "healthy" if memory_store_ok else "degraded",
         "service": "video-downloader",
         "delivery_mode": "proxy_stream",
-        "extract": extract_runtime_snapshot(),
+        "health_scope": "process_and_memory_store",
+        "upstream_platforms_checked": False,
+        "extract": runtime,
     }
+    return JSONResponse(status_code=200 if memory_store_ok else 503, content=payload)
 
 
 # ==============================================================================
@@ -147,12 +175,14 @@ def health():
     response_model=ExtractResponse,
     tags=["Download"],
     summary="Lấy link tải video tự động nhận diện nền tảng",
+    dependencies=[Depends(require_api_key)],
 )
 @app.post(
     "/v1/extract",
     response_model=ExtractResponse,
     tags=["Download"],
     summary="Alias bóc tách video tự động nhận diện nền tảng",
+    dependencies=[Depends(require_api_key)],
 )
 @app.post(
     "/api/extract",
@@ -164,11 +194,13 @@ def health():
     "/api/v1/download",
     response_model=ExtractResponse,
     include_in_schema=False,
+    dependencies=[Depends(require_api_key)],
 )
 @app.post(
     "/api/v1/extract",
     response_model=ExtractResponse,
     include_in_schema=False,
+    dependencies=[Depends(require_api_key)],
 )
 def extract_download_options(req: ExtractRequest, request: Request):
     try:
@@ -188,12 +220,14 @@ PlatformType = Literal["tiktok", "facebook", "youtube", "douyin", "generic"]
     response_model=ExtractResponse,
     tags=["Platform Specific"],
     summary="Lấy link tải video theo nền tảng cụ thể (có validation URL)",
+    dependencies=[Depends(require_api_key)],
 )
 @app.post(
     "/v1/{platform}/extract",
     response_model=ExtractResponse,
     tags=["Platform Specific"],
     summary="Alias bóc tách metadata theo nền tảng cụ thể",
+    dependencies=[Depends(require_api_key)],
 )
 def extract_by_platform(
     platform: PlatformType,
@@ -224,11 +258,13 @@ def extract_by_platform(
     "/v1/batch",
     tags=["Batch"],
     summary="Bóc tách danh sách nhiều video đồng thời",
+    dependencies=[Depends(require_api_key)],
 )
 @app.post(
     "/v1/batch-download",
     tags=["Batch"],
     summary="Alias bóc tách danh sách nhiều video (v1 contract)",
+    dependencies=[Depends(require_api_key)],
 )
 @app.post(
     "/api/batch",
@@ -285,7 +321,12 @@ def stream_resolved_format(
 
 
 @app.post("/api/channel", tags=["Channel"], summary="Lấy danh sách video từ Profile/Channel")
-@app.post("/v1/channel", tags=["Channel"], summary="Alias lấy danh sách video từ Profile/Channel")
+@app.post(
+    "/v1/channel",
+    tags=["Channel"],
+    summary="Alias lấy danh sách video từ Profile/Channel",
+    dependencies=[Depends(require_api_key)],
+)
 def list_channel_items(req: ChannelRequest):
     try:
         return extract_channel(req.url, req.limit)
@@ -293,25 +334,26 @@ def list_channel_items(req: ChannelRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.on_event("startup")
-def on_startup():
-    telegram_bot.start()
-
-
-@app.on_event("shutdown")
-def on_shutdown():
-    telegram_bot.stop()
-
-
 @app.post("/v1/telegram/webhook", tags=["Telegram"], summary="Webhook nhận update từ Telegram Bot")
-async def telegram_webhook(request: Request):
+async def telegram_webhook(
+    request: Request,
+    telegram_secret: str | None = Header(None, alias="X-Telegram-Bot-Api-Secret-Token"),
+):
     if not telegram_bot.is_enabled:
         raise HTTPException(status_code=400, detail="Telegram Bot chưa được cấu hình token")
+    if telegram_bot.mode != "webhook":
+        raise HTTPException(status_code=409, detail="Telegram Bot đang chạy chế độ polling")
+    expected_secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    if not expected_secret:
+        raise HTTPException(status_code=503, detail="Server chưa cấu hình TELEGRAM_WEBHOOK_SECRET")
+    if not telegram_secret or not hmac.compare_digest(telegram_secret, expected_secret):
+        raise HTTPException(status_code=401, detail="Telegram webhook secret không hợp lệ")
     data = await request.json()
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Telegram update không hợp lệ")
     message = data.get("message")
-    if message:
-        import threading
-        threading.Thread(target=telegram_bot.handle_message, args=(message,), daemon=True).start()
+    if message and not telegram_bot.submit_message(message):
+        raise HTTPException(status_code=429, detail="Telegram Bot đang xử lý quá nhiều yêu cầu")
     return {"ok": True}
 
 

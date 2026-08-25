@@ -183,14 +183,14 @@ class LightweightApiTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["url"], "https://www.youtube.com/watch?v=abc123")
 
     def test_token_kind_isolated(self):
-        store = ExpiringTokenStore(redis_url="")
+        store = ExpiringTokenStore()
         token = store.issue("stream", {"url": "https://example.com"}, ttl_seconds=60)
         self.assertEqual(store.get(token, "stream")["url"], "https://example.com")
         with self.assertRaises(ValueError):
             store.get(token, "other")
 
     def test_token_use_is_limited_without_breaking_range_retries(self):
-        store = ExpiringTokenStore(redis_url="")
+        store = ExpiringTokenStore()
         token = store.issue("stream", {"url": "https://example.com"}, ttl_seconds=60)
         self.assertEqual(store.reserve_use(token, "stream", 2)["url"], "https://example.com")
         self.assertEqual(store.reserve_use(token, "stream", 2)["url"], "https://example.com")
@@ -198,7 +198,7 @@ class LightweightApiTests(unittest.TestCase):
             store.reserve_use(token, "stream", 2)
 
     def test_stream_proxy_forwards_range_and_returns_attachment(self):
-        store = ExpiringTokenStore(redis_url="")
+        store = ExpiringTokenStore()
         token = store.issue(
             "stream",
             {

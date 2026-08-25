@@ -1,23 +1,24 @@
-import json
 import html
+import json
 import logging
 import os
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Iterable, Optional
+from typing import Any
 from urllib.parse import urlencode, urljoin
 from urllib.request import Request, build_opener
 
 import yt_dlp
 
 from core.security import (
-    PublicNetworkRedirectHandler,
     TIKTOK_HOSTS,
+    PublicNetworkRedirectHandler,
     url_matches_hosts,
     validate_public_http_url,
 )
-
+from core.ytdlp_options import apply_ytdlp_access_options
 
 logger = logging.getLogger(__name__)
 _provider_executor = ThreadPoolExecutor(
@@ -35,7 +36,7 @@ class BaseLinkProvider(ABC):
 
     name = "base"
     platform = "generic"
-    parallel_group: Optional[str] = None
+    parallel_group: str | None = None
 
     @abstractmethod
     def can_handle(self, url: str) -> bool:
@@ -44,7 +45,6 @@ class BaseLinkProvider(ABC):
     @abstractmethod
     def extract(self, url: str) -> dict:
         """Trả metadata theo shape gần với yt-dlp, tuyệt đối không tải file."""
-        pass
 
 
 class SssTikLinkProvider(BaseLinkProvider):
@@ -179,7 +179,7 @@ class TikWmLinkProvider(BaseLinkProvider):
         format_id: str,
         note: str,
         audio_only: bool = False,
-    ) -> Optional[dict]:
+    ) -> dict | None:
         raw_url = str(value or "").strip()
         if not raw_url:
             return None
@@ -380,9 +380,7 @@ class YtDlpLinkProvider(BaseLinkProvider):
             "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
             "noplaylist": True,
         }
-        cookie_file = os.getenv("YTDLP_COOKIES_FILE", "").strip()
-        if cookie_file and os.path.isfile(cookie_file):
-            options["cookiefile"] = cookie_file
+        apply_ytdlp_access_options(options, url)
         try:
             with yt_dlp.YoutubeDL(options) as ydl:
                 info = ydl.extract_info(url, download=False)
@@ -397,7 +395,7 @@ class YtDlpLinkProvider(BaseLinkProvider):
 class LinkProviderRegistry:
     """Registry có thứ tự ưu tiên, cho phép thêm nhiều bên tích hợp tải."""
 
-    def __init__(self, providers: Optional[Iterable[BaseLinkProvider]] = None) -> None:
+    def __init__(self, providers: Iterable[BaseLinkProvider] | None = None) -> None:
         self.providers = list(
             providers or [TikWmLinkProvider(), SssTikLinkProvider(), YtDlpLinkProvider()]
         )
@@ -452,7 +450,7 @@ class LinkProviderRegistry:
         detail = ", ".join(dict.fromkeys(failures)) or "không có provider phù hợp"
         raise LinkProviderError(f"Không thể bóc link tải; provider thất bại: {detail}")
 
-    def extract_channel(self, url: str, limit: int = 30) -> Optional[dict]:
+    def extract_channel(self, url: str, limit: int = 30) -> dict | None:
         for provider in self.providers:
             if hasattr(provider, "can_handle_channel") and provider.can_handle_channel(url):
                 try:

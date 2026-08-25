@@ -19,7 +19,7 @@ graph TB
 
     subgraph Gateway["Cổng Kết Nối & Bảo Mật (Gateway Layer)"]
         CF["☁️ Cloudflare Tunnel / Reverse Proxy"]
-        RateLimit["🛡️ Rate Limiter (Token Bucket / Redis)"]
+        RateLimit["🛡️ In-memory Rate Limiter"]
         SSRFGuard["🔒 SSRF & DNS Safety Validator"]
     end
 
@@ -39,7 +39,7 @@ graph TB
         end
 
         subgraph StreamEngine["Secure Stream & Delivery Proxy"]
-            TokenStore["⏱️ Expiring Token Store (TTL RAM/Redis)"]
+            TokenStore["⏱️ Expiring Token Store (TTL RAM)"]
             ProxyStreamer["⚡ HTTP Chunk & Byte-Range Streamer"]
         end
     end
@@ -219,7 +219,7 @@ sequenceDiagram
   * Chặn tuyệt đối toàn bộ dải IP riêng tư / nội bộ: `127.0.0.1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.169.254` (AWS metadata).
 
 ### ⚡ 3. Quản Lý Tài Nguyên & Giới Hạn Tải (Rate Limiter & Stream Slots)
-* **In-memory / Redis Rate Limiter**: Giới hạn số lượng request trên từng IP/Client ID để chống tấn công DDoS.
+* **In-memory Rate Limiter**: Giới hạn số lượng request trên từng IP/Client ID trong một process.
 * **Stream Bounded Semaphore**: Giới hạn số lượng luồng stream video trực tiếp đồng thời (`MAX_CONCURRENT_STREAMS=30`), tự động giải phóng slot khi client ngắt kết nối.
 * **Deadline & Rate Grace**: Tự động ngắt các kết nối stream bị treo hoặc quá hạn (`MAX_STREAM_DURATION_SECONDS=900`).
 
@@ -233,4 +233,4 @@ sequenceDiagram
 | **`/v1/{platform}/download`** | `POST` | Bóc tách video No-watermark theo nền tảng | Link stream ký danh + Metadata + Full Formats |
 | **`/v1/batch`** | `POST` | Bóc tách hàng loạt đa luồng (tối đa 50 video) | Mảng kết quả các video đã bóc tách thành công |
 | **`/api/stream`** | `GET` | Stream / Tải file video trực tiếp qua proxy | Binary stream nhị phân (hỗ trợ HTTP 206 Range) |
-| **`/health`** | `GET` | Kiểm tra tình trạng sức khỏe hệ thống | Status `healthy`, bộ đếm cache, trạng thái providers |
+| **`/health`** | `GET` | Kiểm tra process và memory store | Status `healthy/degraded`, cache và cấu hình truy cập YouTube; không gọi thử upstream |

@@ -13,7 +13,7 @@ sequenceDiagram
     participant API as Video Downloader API
     participant CDN as Mạng xã hội / CDN Gốc
 
-    Client->>API: POST /v1/{platform}/download { url }
+    Client->>API: POST /v1/{platform}/download + X-API-Key { url }
     API->>API: Phân tích link, tạo Token ngắn hạn (TTL 15m)
     API-->>Client: Trả về Metadata + download_url + formats
 
@@ -27,10 +27,18 @@ sequenceDiagram
 
 ## 2. Base URL & Tài liệu tương tác
 
-- **Base URL**: `https://api.meohd.io.vn`
-- **Interactive Swagger UI**: [https://api.meohd.io.vn/docs](https://api.meohd.io.vn/docs)
-- **OpenAPI JSON Schema**: `https://api.meohd.io.vn/openapi.json`
+- **Base URL**: `https://download.meohd.io.vn`
+- **Interactive Swagger UI**: [https://download.meohd.io.vn/docs](https://download.meohd.io.vn/docs)
+- **OpenAPI JSON Schema**: `https://download.meohd.io.vn/openapi.json`
 - **Content-Type**: `application/json`
+
+Mọi request `/v1/*` phải gửi một trong hai header sau, ngoại trừ URL `/v1/stream`
+đã có token ngắn hạn:
+
+```http
+X-API-Key: <API_KEY>
+Authorization: Bearer <API_KEY>
+```
 
 ---
 
@@ -60,6 +68,7 @@ sequenceDiagram
   "url": "https://www.tiktok.com/@creator/video/1234567890"
 }
 ```
+
 
 #### 🛡️ Cơ chế Validation Platform:
 Nếu gọi `/v1/tiktok/download` nhưng truyền URL của Facebook, hệ thống sẽ trả lỗi `422 Unprocessable Entity`:
@@ -97,14 +106,14 @@ Nếu gọi `/v1/tiktok/download` nhưng truyền URL của Facebook, hệ thố
     "comments": 450,
     "shares": 1500
   },
-  "download_url": "https://api.meohd.io.vn/v1/stream?t=eyJhbGciOi...",
+  "download_url": "https://download.meohd.io.vn/v1/stream?t=eyJhbGciOi...",
   "formats": [
     {
       "label": "1080p (HD No Watermark)",
       "type": "video",
       "ext": "mp4",
       "filesize": 15728640,
-      "download_url": "https://api.meohd.io.vn/v1/stream?t=TOKEN_HD...",
+      "download_url": "https://download.meohd.io.vn/v1/stream?t=TOKEN_HD...",
       "has_video": true,
       "has_audio": true
     },
@@ -112,7 +121,7 @@ Nếu gọi `/v1/tiktok/download` nhưng truyền URL của Facebook, hệ thố
       "label": "Audio Only (MP3)",
       "type": "audio",
       "ext": "mp3",
-      "download_url": "https://api.meohd.io.vn/v1/stream?t=TOKEN_AUDIO...",
+      "download_url": "https://download.meohd.io.vn/v1/stream?t=TOKEN_AUDIO...",
       "has_video": false,
       "has_audio": true
     }
@@ -127,7 +136,7 @@ Nếu gọi `/v1/tiktok/download` nhưng truyền URL của Facebook, hệ thố
 Gọi `download_url` nhận được từ response ở trên:
 
 ```bash
-curl -L "https://api.meohd.io.vn/v1/stream?t=TOKEN" -o video.mp4
+curl -L "https://download.meohd.io.vn/v1/stream?t=TOKEN" -o video.mp4
 ```
 
 Hỗ trợ header `Range: bytes=0-1048575` để stream từng đoạn hoặc tiếp tục tải (resume).
@@ -156,11 +165,17 @@ Hỗ trợ header `Range: bytes=0-1048575` để stream từng đoạn hoặc ti
 ```python
 import requests
 
-BASE_URL = "https://api.meohd.io.vn"
+BASE_URL = "https://download.meohd.io.vn"
+API_KEY = "replace-with-backend-api-key"
 
 def download_tiktok_video(tiktok_url: str, output_path: str = "tiktok.mp4"):
     # 1. Gọi endpoint chuyên biệt cho TikTok
-    res = requests.post(f"{BASE_URL}/v1/tiktok/download", json={"url": tiktok_url}, timeout=30)
+    res = requests.post(
+        f"{BASE_URL}/v1/tiktok/download",
+        json={"url": tiktok_url},
+        headers={"X-API-Key": API_KEY},
+        timeout=30,
+    )
     res.raise_for_status()
     data = res.json()
     
@@ -186,13 +201,17 @@ download_tiktok_video("https://www.tiktok.com/@creator/video/1234567890")
 import fs from "node:fs";
 import { Readable } from "node:stream";
 
-const BASE_URL = "https://api.meohd.io.vn";
+const BASE_URL = "https://download.meohd.io.vn";
+const API_KEY = "replace-with-backend-api-key";
 
 async function downloadFacebookVideo(fbUrl: string, outputPath = "facebook.mp4") {
   // 1. Lấy link tải từ route Facebook
   const res = await fetch(`${BASE_URL}/v1/facebook/download`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": API_KEY,
+    },
     body: JSON.stringify({ url: fbUrl }),
   });
   
@@ -260,4 +279,3 @@ Dùng để lấy danh sách N video mới nhất từ Channel/Profile (hỗ tr�
   ]
 }
 ```
-

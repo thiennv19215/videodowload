@@ -5,14 +5,13 @@ import os
 import re
 import threading
 import time
-from typing import Any, Optional
+from typing import Any
 
 import requests
 
 from core.lightweight_api import (
     extract_video,
     open_stream_proxy,
-    validate_public_http_url,
 )
 
 logger = logging.getLogger(__name__)
@@ -28,16 +27,34 @@ class TelegramBotService:
 
     def __init__(self) -> None:
         self.token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+        self.mode = os.getenv("TELEGRAM_MODE", "polling").strip().lower() or "polling"
         self.api_base = f"https://api.telegram.org/bot{self.token}" if self.token else ""
         self._running = False
-        self._poll_thread: Optional[threading.Thread] = None
+        self._poll_thread: threading.Thread | None = None
         self._last_offset = 0
+        self._message_slots = threading.BoundedSemaphore(
+            max(1, int(os.getenv("TELEGRAM_MAX_CONCURRENT_MESSAGES", "4")))
+        )
 
     @property
     def is_enabled(self) -> bool:
         return bool(self.token)
 
-    def _api_call(self, method: str, data: Optional[dict] = None, files: Optional[dict] = None, timeout: int = 30) -> Optional[dict]:
+    def submit_message(self, message: dict) -> bool:
+        """Run a bot update with a hard concurrency bound."""
+        if not self._message_slots.acquire(blocking=False):
+            return False
+
+        def _run() -> None:
+            try:
+                self.handle_message(message)
+            finally:
+                self._message_slots.release()
+
+        threading.Thread(target=_run, name="telegram-message", daemon=True).start()
+        return True
+
+    def _api_call(self, method: str, data: dict | None = None, files: dict | None = None, timeout: int = 30) -> dict | None:
         if not self.is_enabled:
             return None
         url = f"{self.api_base}/{method}"
@@ -47,11 +64,11 @@ class TelegramBotService:
             if not payload.get("ok"):
                 logger.warning(f"Telegram API {method} error: {payload.get('description')}")
             return payload
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - Telegram network boundary must not stop the bot.
             logger.error(f"Telegram API request to {method} failed: {exc}")
             return None
 
-    def send_message(self, chat_id: int | str, text: str, parse_mode: str = "HTML", reply_to_message_id: Optional[int] = None, reply_markup: Optional[dict] = None) -> Optional[dict]:
+    def send_message(self, chat_id: int | str, text: str, parse_mode: str = "HTML", reply_to_message_id: int | None = None, reply_markup: dict | None = None) -> dict | None:
         data: dict[str, Any] = {
             "chat_id": chat_id,
             "text": text,
@@ -73,11 +90,11 @@ class TelegramBotService:
         video_bytes: bytes,
         filename: str = "video.mp4",
         caption: str = "",
-        duration: Optional[int] = None,
-        width: Optional[int] = None,
-        height: Optional[int] = None,
-        reply_to_message_id: Optional[int] = None,
-    ) -> Optional[dict]:
+        duration: int | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        reply_to_message_id: int | None = None,
+    ) -> dict | None:
         data: dict[str, Any] = {
             "chat_id": chat_id,
             "caption": caption,
@@ -102,10 +119,10 @@ class TelegramBotService:
         chat_id: int | str,
         video_url: str,
         caption: str = "",
-        duration: Optional[int] = None,
-        reply_to_message_id: Optional[int] = None,
-        reply_markup: Optional[dict] = None,
-    ) -> Optional[dict]:
+        duration: int | None = None,
+        reply_to_message_id: int | None = None,
+        reply_markup: dict | None = None,
+    ) -> dict | None:
         data: dict[str, Any] = {
             "chat_id": chat_id,
             "video": video_url,
@@ -162,7 +179,7 @@ class TelegramBotService:
         status_msg_id = status_msg.get("result", {}).get("message_id") if status_msg else None
 
         try:
-            base_url = (os.getenv("PUBLIC_BASE_URL") or os.getenv("BACKEND_API_BASE_URL") or "https://api.meohd.io.vn").rstrip("/")
+            base_url = (os.getenv("PUBLIC_BASE_URL") or os.getenv("BACKEND_API_BASE_URL") or "https://download.meohd.io.vn").rstrip("/")
             metadata = extract_video(target_url, base_url=base_url, stream_path="/v1/stream")
             platform = str(metadata.get("platform") or "video").upper()
             title = html.escape(str(metadata.get("title") or "Video"))
@@ -206,7 +223,7 @@ class TelegramBotService:
                     from urllib.parse import parse_qs, urlparse
                     token = (parse_qs(urlparse(download_url).query).get("t") or [None])[0]
                     if token:
-                        upstream, status_code, stream_headers = open_stream_proxy(token)
+                        upstream, _status_code, stream_headers = open_stream_proxy(token)
                         try:
                             content_length = int(stream_headers.get("Content-Length", 0) or 0)
                             # Telegram Bot API cho phép upload video lên tới 50MB
@@ -230,7 +247,7 @@ class TelegramBotService:
                                     sent = True
                         finally:
                             upstream.close()
-                except Exception as stream_exc:
+                except Exception as stream_exc:  # noqa: BLE001 - fallback failure is reported to the user.
                     logger.warning(f"Lỗi stream proxy upload cho Telegram: {stream_exc}")
 
             # Nếu file quá lớn hoặc không gửi được qua telegram, gửi thông tin kèm link tải tốc độ cao
@@ -253,7 +270,7 @@ class TelegramBotService:
                 self._api_call("deleteMessage", data={"chat_id": chat_id, "message_id": status_msg_id})
 
         except Exception as exc:
-            logger.error(f"Lỗi xử lý video cho Telegram: {exc}", exc_info=True)
+            logger.exception("Lỗi xử lý video cho Telegram")
             err_text = f"❌ <b>Không thể tải video:</b> {html.escape(str(exc))}"
             self.send_message(chat_id, err_text, reply_to_message_id=message_id)
             if status_msg_id:
@@ -279,20 +296,23 @@ class TelegramBotService:
                         self._last_offset = update_id + 1
 
                     message = update.get("message")
-                    if message:
-                        threading.Thread(
-                            target=self.handle_message,
-                            args=(message,),
-                            daemon=True,
-                        ).start()
+                    if message and not self.submit_message(message):
+                        logger.warning("[TelegramBot] Bỏ qua update vì đã đạt giới hạn xử lý đồng thời")
 
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - keep the long-polling loop alive.
                 logger.error(f"[TelegramBot] Polling exception: {exc}")
                 time.sleep(3)
 
     def start(self) -> None:
         if not self.is_enabled:
             logger.info("[TelegramBot] TELEGRAM_BOT_TOKEN chưa được cấu hình. Bỏ qua khởi động Bot.")
+            return
+
+        if self.mode == "webhook":
+            logger.info("[TelegramBot] Chế độ webhook đã bật; không khởi động long polling.")
+            return
+        if self.mode != "polling":
+            logger.error("[TelegramBot] TELEGRAM_MODE không hợp lệ: %s", self.mode)
             return
 
         if self._running:

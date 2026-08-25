@@ -1,6 +1,7 @@
 import ipaddress
+import os
 import socket
-from typing import Iterable
+from collections.abc import Iterable
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler
 
@@ -24,6 +25,35 @@ FACEBOOK_HOSTS = (
 )
 VIDEO_HOSTS = TIKTOK_HOSTS + DOUYIN_HOSTS + FACEBOOK_HOSTS + YOUTUBE_HOSTS
 BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain"}
+
+
+def resolve_client_ip(
+    peer_host: str,
+    *,
+    cf_connecting_ip: str = "",
+    x_forwarded_for: str = "",
+    trust_proxy_headers: bool | None = None,
+) -> str:
+    """Return a stable public client IP without trusting proxy headers by default."""
+    if trust_proxy_headers is None:
+        trust_proxy_headers = os.getenv("TRUST_PROXY_HEADERS", "false").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
+    if not trust_proxy_headers:
+        return str(peer_host or "unknown")
+
+    candidates = [cf_connecting_ip]
+    candidates.extend(part.strip() for part in x_forwarded_for.split(","))
+    for candidate in candidates:
+        try:
+            address = ipaddress.ip_address(str(candidate or "").strip())
+        except ValueError:
+            continue
+        if address.is_global:
+            return address.compressed
+    return str(peer_host or "unknown")
 
 
 def detect_video_platform(value: str) -> str:
@@ -55,7 +85,7 @@ def validate_public_video_url(
     value: str,
     *,
     resolve_dns: bool = False,
-    allowed_hosts: Iterable[str] = None,
+    allowed_hosts: Iterable[str] | None = None,
 ) -> str:
     """Kiểm tra tính an toàn của URL đầu vào, chặn ký tự độc và SSRF."""
     raw = str(value or "").strip()

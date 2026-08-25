@@ -1,6 +1,6 @@
 services:
   video-downloader-lite:
-    image: video-downloader-service-lite:1.8.0
+    image: video-downloader-service-lite:2.0.0
     build:
       context: .
       dockerfile: Dockerfile.lite
@@ -26,7 +26,6 @@ services:
       - .env
     environment:
       PORT: "8001"
-      REDIS_URL: ""
     healthcheck:
       test:
         - CMD
