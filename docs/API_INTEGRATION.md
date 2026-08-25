@@ -216,3 +216,48 @@ async function downloadFacebookVideo(fbUrl: string, outputPath = "facebook.mp4")
   console.log(`✅ Tải thành công: ${outputPath}`);
 }
 ```
+
+---
+
+## 5. Quét Kênh & Profile (`POST /api/channel` hoặc `/v1/channel`)
+
+Dùng để lấy danh sách N video mới nhất từ Channel/Profile (hỗ trợ TikTok, YouTube, v.v.), tự động xoay User-Agent Mobile để tránh bị chặn.
+
+### 📥 Request Body
+```json
+{
+  "url": "https://www.tiktok.com/@vtv24news",
+  "limit": 3
+}
+```
+
+### 📤 Response Thành Công (`200 OK`)
+```json
+{
+  "source": "tiktokuser",
+  "channel_title": "vtv24news",
+  "channel_url": "https://www.tiktok.com/@vtv24news",
+  "count": 3,
+  "items": [
+    {
+      "id": "7677784638051421461",
+      "url": "https://www.tiktok.com/@vtv24news/video/7677784638051421461",
+      "title": "Tiêu đề video...",
+      "caption": "Toàn bộ nội dung caption đầy đủ...",
+      "description": "Nội dung miêu tả...",
+      "hashtags": ["#vtv24", "#tiktoknews", "#VTV"],
+      "author": "VTV24",
+      "author_username": "vtv24news",
+      "channel": "VTV24",
+      "thumbnail": "https://p16-common-sign.tiktokcdn.com/...",
+      "duration": 47,
+      "views": 15900,
+      "likes": 312,
+      "comments": 0,
+      "shares": 1,
+      "published_at": "2026-08-25T03:30:00Z"
+    }
+  ]
+}
+```
+
