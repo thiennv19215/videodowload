@@ -1,5 +1,6 @@
 import ipaddress
 import os
+import re
 import socket
 from collections.abc import Iterable
 from urllib.parse import urlparse
@@ -89,6 +90,9 @@ def validate_public_video_url(
 ) -> str:
     """Kiểm tra tính an toàn của URL đầu vào, chặn ký tự độc và SSRF."""
     raw = str(value or "").strip()
+    match = re.search(r"https?://[^\s<>\"'{}|\\^`]+", raw)
+    if match:
+        raw = match.group(0).rstrip(".,;!?:")
     parsed = urlparse(raw)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError("URL video phải dùng giao thức http/https và có hostname hợp lệ")
@@ -120,6 +124,9 @@ def validate_public_video_url(
 def validate_public_http_url(value: str, *, resolve_dns: bool = True) -> str:
     """Xác thực URL CDN media trả về chỉ trỏ tới IP mạng công cộng."""
     raw = str(value or "").strip()
+    match = re.search(r"https?://[^\s<>\"'{}|\\^`]+", raw)
+    if match:
+        raw = match.group(0).rstrip(".,;!?:")
     parsed = urlparse(raw)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError("URL media phải dùng http/https và có hostname hợp lệ")
