@@ -454,7 +454,7 @@ class LinkProviderRegistry:
 
     def __init__(self, providers: Iterable[BaseLinkProvider] | None = None) -> None:
         self.providers = list(
-            providers or [TikWmLinkProvider(), SssTikLinkProvider(), YtDlpLinkProvider()]
+            providers or [SssTikLinkProvider(), TikWmLinkProvider(), YtDlpLinkProvider()]
         )
 
     def register(self, provider: BaseLinkProvider, priority: int = 0) -> None:
