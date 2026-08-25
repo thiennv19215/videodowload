@@ -357,11 +357,12 @@ async def telegram_webhook(
     if not telegram_secret or not hmac.compare_digest(telegram_secret, expected_secret):
         raise HTTPException(status_code=401, detail="Telegram webhook secret không hợp lệ")
     data = await request.json()
-    if not isinstance(data, dict):
-        raise HTTPException(status_code=400, detail="Telegram update không hợp lệ")
     message = data.get("message")
+    callback_query = data.get("callback_query")
     if message and not telegram_bot.submit_message(message):
         raise HTTPException(status_code=429, detail="Telegram Bot đang xử lý quá nhiều yêu cầu")
+    if callback_query:
+        telegram_bot.handle_callback_query(callback_query)
     return {"ok": True}
 
 

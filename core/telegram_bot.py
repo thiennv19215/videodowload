@@ -153,6 +153,123 @@ class TelegramBotService:
         user_id = str(from_user.get("id") if from_user else "").strip()
         return str(chat_id) in allowed or (user_id != "" and user_id in allowed)
 
+    def setup_bot_commands(self) -> None:
+        """Đăng ký danh sách lệnh vào nút Menu chính thức của Telegram."""
+        commands = [
+            {"command": "start", "description": "🚀 Khởi động & Mở Menu chính"},
+            {"command": "menu", "description": "🎛️ Bảng điều khiển chức năng"},
+            {"command": "genkey", "description": "🔑 Cấp API Key mới (Admin)"},
+            {"command": "listkeys", "description": "📋 Danh sách API Key (Admin)"},
+            {"command": "revokekey", "description": "🗑️ Thu hồi API Key (Admin)"},
+            {"command": "myid", "description": "🆔 Xem Chat ID Telegram"},
+            {"command": "help", "description": "❓ Hướng dẫn sử dụng"},
+        ]
+        import json
+        self._api_call("setMyCommands", data={"commands": json.dumps(commands)})
+
+    def get_main_menu_keyboard(self, is_admin: bool) -> dict:
+        """Tạo bàn phím nút bấm tương tác (Inline Keyboard Menu)."""
+        buttons = []
+        if is_admin:
+            buttons.append([
+                {"text": "🔑 Cấp Key (30 ngày)", "callback_data": "menu_genkey_30"},
+                {"text": "♾️ Cấp Key (Vĩnh viễn)", "callback_data": "menu_genkey_forever"},
+            ])
+            buttons.append([
+                {"text": "📋 Danh Sách Keys", "callback_data": "menu_listkeys"},
+                {"text": "🆔 Xem Chat ID", "callback_data": "menu_myid"},
+            ])
+            buttons.append([
+                {"text": "❓ Hướng Dẫn Chi Tiết", "callback_data": "menu_help"},
+            ])
+        else:
+            buttons.append([
+                {"text": "🆔 Xem Chat ID của tôi", "callback_data": "menu_myid"},
+                {"text": "❓ Hướng Dẫn Sử Dụng", "callback_data": "menu_help"},
+            ])
+        return {"inline_keyboard": buttons}
+
+    def handle_callback_query(self, callback_query: dict) -> None:
+        """Xử lý sự kiện khi người dùng bấm vào các nút trong Menu Inline."""
+        query_id = callback_query.get("id")
+        from_user = callback_query.get("from") or {}
+        chat_id = callback_query.get("message", {}).get("chat", {}).get("id") or from_user.get("id")
+        data = str(callback_query.get("data") or "").strip()
+
+        self._api_call("answerCallbackQuery", data={"callback_query_id": query_id})
+        is_admin = self._is_admin(chat_id, from_user)
+
+        if data == "menu_myid":
+            user_id = from_user.get("id") or "N/A"
+            username = f"@{from_user.get('username')}" if from_user.get("username") else "N/A"
+            resp = (
+                f"🆔 <b>Thông tin Telegram của bạn:</b>\n\n"
+                f"• <b>Chat ID:</b> <code>{chat_id}</code>\n"
+                f"• <b>User ID:</b> <code>{user_id}</code>\n"
+                f"• <b>Username:</b> {username}\n"
+                f"• <b>Quyền Quản Trị:</b> {'✅ Admin' if is_admin else '👤 Người Dùng'}\n\n"
+                f"<i>(Thêm <code>TELEGRAM_ADMIN_IDS={chat_id}</code> vào file .env)</i>"
+            )
+            self.send_message(chat_id, resp, reply_markup=self.get_main_menu_keyboard(is_admin))
+            return
+
+        if data == "menu_help":
+            help_text = (
+                "📖 <b>HƯỚNG DẪN SỬ DỤNG BOT:</b>\n\n"
+                "1️⃣ <b>Tải video sạch logo:</b> Sao chép link TikTok, Reels Facebook, Shorts YouTube hoặc Douyin và dán trực tiếp vào chat.\n"
+                "2️⃣ <b>Cấp API Key:</b> Dùng các nút bấm bên dưới hoặc gõ <code>/genkey &lt;client_id&gt; [ngày]</code>.\n"
+                "3️⃣ <b>Tích hợp API:</b> Đính kèm header <code>X-API-Key: &lt;key&gt;</code> khi gọi vào dịch vụ."
+            )
+            self.send_message(chat_id, help_text, reply_markup=self.get_main_menu_keyboard(is_admin))
+            return
+
+        if data in ("menu_genkey_30", "menu_genkey_forever"):
+            if not is_admin:
+                self.send_message(chat_id, "⛔ Bạn không có quyền cấp API Key.")
+                return
+            days = 30 if data == "menu_genkey_30" else None
+            client_id = f"client_{from_user.get('id') or chat_id}_{int(time.time()) % 10000}"
+            desc = f"Cấp nhanh qua Menu bởi @{from_user.get('username') or chat_id}"
+            try:
+                result = dynamic_api_key_store.issue(client_id=client_id, description=desc, expires_in_days=days)
+                exp_text = result.get("expires_at") or "Vĩnh viễn (Không hết hạn)"
+                resp = (
+                    "🎉 <b>CẤP API KEY THÀNH CÔNG!</b>\n\n"
+                    f"• <b>Client ID:</b> <code>{html.escape(result.get('client_id', ''))}</code>\n"
+                    f"• <b>Key ID:</b> <code>{html.escape(result.get('key_id', ''))}</code>\n"
+                    f"• <b>Hạn Dùng:</b> {exp_text}\n\n"
+                    f"🔑 <b>API KEY (Bảo mật - Chỉ hiện 1 lần):</b>\n"
+                    f"<code>{html.escape(result.get('api_key', ''))}</code>\n\n"
+                    "👉 <b>Cách Dùng:</b> Gửi kèm trong Header khi gọi API:\n"
+                    f"<code>X-API-Key: {html.escape(result.get('api_key', ''))}</code>"
+                )
+                self.send_message(chat_id, resp, reply_markup=self.get_main_menu_keyboard(is_admin))
+            except Exception as exc:
+                self.send_message(chat_id, f"❌ Lỗi cấp key: {html.escape(str(exc))}")
+            return
+
+        if data == "menu_listkeys":
+            if not is_admin:
+                self.send_message(chat_id, "⛔ Bạn không có quyền xem danh sách API Key.")
+                return
+            try:
+                keys = dynamic_api_key_store.list_keys(include_inactive=False)
+                if not keys:
+                    self.send_message(chat_id, "📭 Hiện chưa có API key nào đang hoạt động.", reply_markup=self.get_main_menu_keyboard(is_admin))
+                    return
+                lines = [f"📋 <b>DANH SÁCH API KEY HOẠT ĐỘNG ({len(keys)} keys):</b>\n"]
+                for k in keys[:15]:
+                    lines.append(
+                        f"• <code>{k.get('key_id')}</code> | <b>{k.get('client_id')}</b>\n"
+                        f"  Tiền tố: <code>{k.get('key_prefix')}...</code> | Hạn: {k.get('expires_at') or 'Vĩnh viễn'}"
+                    )
+                if len(keys) > 15:
+                    lines.append(f"\n<i>...và còn {len(keys) - 15} keys khác.</i>")
+                self.send_message(chat_id, "\n".join(lines), reply_markup=self.get_main_menu_keyboard(is_admin))
+            except Exception as exc:
+                self.send_message(chat_id, f"❌ Lỗi: {html.escape(str(exc))}")
+            return
+
     def handle_message(self, message: dict) -> None:
         chat_id = message.get("chat", {}).get("id")
         from_user = message.get("from") or {}
@@ -175,11 +292,11 @@ class TelegramBotService:
                 f"• <b>Quyền Quản Trị:</b> {'✅ Admin' if is_admin else '👤 Người Dùng'}\n\n"
                 f"<i>(Để đặt bạn làm Admin độc quyền, thêm <code>TELEGRAM_ADMIN_IDS={chat_id}</code> vào file .env)</i>"
             )
-            self.send_message(chat_id, resp, reply_to_message_id=message_id)
+            self.send_message(chat_id, resp, reply_to_message_id=message_id, reply_markup=self.get_main_menu_keyboard(is_admin))
             return
 
-        # Lệnh hướng dẫn
-        if text in ("/start", "/help"):
+        # Lệnh hướng dẫn & Menu
+        if text in ("/start", "/help", "/menu"):
             welcome = [
                 "👋 <b>Chào mừng bạn đến với Video Downloader Bot!</b>\n",
                 "🚀 Tôi có thể giúp bạn tải video <b>không logo / watermark</b> từ:",
@@ -187,18 +304,16 @@ class TelegramBotService:
                 " • <b>Facebook Reels & Video</b>",
                 " • <b>YouTube Shorts & Videos</b>",
                 " • <b>Douyin (Tiktok Trung Quốc)</b>\n",
-                "👉 <b>Cách dùng:</b> Chỉ cần sao chép và gửi trực tiếp link video vào đây!",
+                "👉 <b>Cách dùng:</b> Bạn chỉ cần sao chép và gửi trực tiếp link video vào đây!",
             ]
             if is_admin:
                 welcome.extend([
-                    "\n🔑 <b>LỆNH QUẢN TRỊ CẤP KHÓA (API KEY):</b>",
-                    "• <code>/genkey &lt;client_id&gt; [ngày_hạn] [mô_tả]</code>: Tạo API Key mới",
-                    '  <i>Ví dụ: <code>/genkey partner_app 30 "Tool reup"</code></i>',
-                    "• <code>/listkeys</code>: Xem danh sách API key đang hoạt động",
-                    "• <code>/revokekey &lt;key_id&gt;</code>: Thu hồi / Xóa API key",
-                    "• <code>/myid</code>: Xem Chat ID Telegram của bạn",
+                    "\n🎛️ <i>Dùng các nút bấm Menu bên dưới hoặc các lệnh sau để quản trị:</i>",
+                    "• <code>/genkey &lt;client_id&gt; [ngày_hạn] [mô_tả]</code>: Tạo API Key",
+                    "• <code>/listkeys</code>: Xem danh sách key hoạt động",
+                    "• <code>/revokekey &lt;key_id&gt;</code>: Thu hồi key",
                 ])
-            self.send_message(chat_id, "\n".join(welcome), reply_to_message_id=message_id)
+            self.send_message(chat_id, "\n".join(welcome), reply_to_message_id=message_id, reply_markup=self.get_main_menu_keyboard(is_admin))
             return
 
         # Lệnh cấp API Key: /genkey hoặc /getkey
@@ -404,6 +519,11 @@ class TelegramBotService:
 
     def _poll_worker(self) -> None:
         logger.info("[TelegramBot] Bắt đầu Long Polling loop...")
+        try:
+            self.setup_bot_commands()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[TelegramBot] Không thể đăng ký commands menu: %s", exc)
+
         while self._running:
             try:
                 res = self._api_call(
@@ -421,6 +541,13 @@ class TelegramBotService:
                     if update_id >= self._last_offset:
                         self._last_offset = update_id + 1
 
+                    callback_query = update.get("callback_query")
+                    if callback_query:
+                        try:
+                            self.handle_callback_query(callback_query)
+                        except Exception as exc:  # noqa: BLE001
+                            logger.error("[TelegramBot] Lỗi xử lý callback query: %s", exc)
+
                     message = update.get("message")
                     if message and not self.submit_message(message):
                         logger.warning("[TelegramBot] Bỏ qua update vì đã đạt giới hạn xử lý đồng thời")
@@ -436,6 +563,10 @@ class TelegramBotService:
 
         if self.mode == "webhook":
             logger.info("[TelegramBot] Chế độ webhook đã bật; không khởi động long polling.")
+            try:
+                self.setup_bot_commands()
+            except Exception:  # noqa: BLE001
+                pass
             return
         if self.mode != "polling":
             logger.error("[TelegramBot] TELEGRAM_MODE không hợp lệ: %s", self.mode)
