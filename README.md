@@ -24,6 +24,69 @@ Dịch vụ độc lập chuyên tải video sạch logo (No-watermark) từ **T
 
 ---
 
+## 🏗️ Kiến Trúc Hệ Thống & Hướng Dẫn Phát Triển (Developer Guide)
+
+Dự án được thiết kế theo **nguyên lý Zero-Disk & Strategy Pattern**, cực kỳ mạch lạc và dễ mở rộng. Bất kỳ lập trình viên nào mới tham gia có thể nắm bắt toàn bộ luồng chỉ trong 2 phút:
+
+### 1. Luồng xử lý dữ liệu (Data Flow):
+1. **Entrypoint (`main.py`)**: Tiếp nhận REST API request, kiểm tra Auth (`core/auth.py`), Rate Limit (`core/rate_limit.py`) và bảo vệ SSRF (`core/security.py`).
+2. **Core Engine (`core/lightweight_api.py`)**:
+   - Điều phối việc trích xuất qua `LinkProviderRegistry`.
+   - Lưu trữ URL media gốc vào Token Store an toàn trong RAM (TTL ngắn hạn) và sinh ra `stream_url = /api/stream?t=token`.
+   - Khi người dùng tải, `open_stream_proxy` / `iter_stream_proxy` stream trực tiếp từng chunk từ CDN gốc về client (Zero Disk IO, hỗ trợ Range Header/Tua).
+3. **Provider Registry (`core/link_providers.py`)**:
+   - `SssTikLinkProvider`: Bóc tách trực tiếp video TikTok không watermark (Tier 1 siêu nhanh ~0.5s).
+   - `YtDlpLinkProvider`: Bóc tách fallback cho mọi nền tảng (YouTube, Facebook, Douyin, v.v.).
+
+### 2. Cách thêm một Nền tảng / Provider Mới (Chỉ mất 5 phút):
+Để tích hợp thêm một trang web/nền tảng mới (ví dụ: Threads, Instagram, Bilibili), bạn chỉ cần mở file [`core/link_providers.py`](core/link_providers.py) và tạo class kế thừa `BaseLinkProvider`:
+
+```python
+from core.link_providers import BaseLinkProvider
+
+class MyNewPlatformProvider(BaseLinkProvider):
+    name = "my-platform"
+    platform = "instagram"
+
+    def can_handle(self, url: str) -> bool:
+        return "instagram.com" in url
+
+    def extract(self, url: str) -> dict:
+        # Bóc tách metadata và trả về dictionary chuẩn
+        return {
+            "id": "123",
+            "title": "My Title",
+            "thumbnail": "https://...",
+            "formats": [
+                {
+                    "format_id": "hd",
+                    "url": "https://direct-cdn-video.mp4",
+                    "ext": "mp4",
+                    "vcodec": "h264",
+                    "acodec": "aac",
+                }
+            ],
+            "_link_provider": self.name,
+        }
+```
+Sau đó đăng ký vào `LinkProviderRegistry` trong `core/link_providers.py`:
+```python
+self.providers = [SssTikLinkProvider(), MyNewPlatformProvider(), YtDlpLinkProvider()]
+```
+
+### 3. Chạy thử nghiệm & Kiểm thử Local:
+```bash
+# 1. Cài đặt dependencies
+pip install -r requirements.txt
+
+# 2. Chạy toàn bộ Unit Tests (51/51 tests)
+python -m unittest discover tests
+
+# 3. Khởi chạy server phát triển
+uvicorn main:app --reload --port 8001
+```
+
+
 ## 🚀 HƯỚNG DẪN ĐẨY LÊN VPS & TRIỂN KHAI
 
 ### Bước 1: Đẩy mã nguồn lên VPS
