@@ -745,15 +745,47 @@ def extract_channel(url: str, limit: int) -> dict:
         thumbnail = raw_entry.get("thumbnail")
         if not thumbnail and raw_entry.get("thumbnails"):
             thumbnail = raw_entry["thumbnails"][-1].get("url")
+
+        raw_title = str(raw_entry.get("title") or "")
+        raw_desc = str(raw_entry.get("description") or "")
+        caption = raw_desc or raw_title
+
+        channel_name = str(
+            raw_entry.get("channel")
+            or raw_entry.get("uploader")
+            or info.get("uploader")
+            or info.get("channel")
+            or info.get("title")
+            or ""
+        )
+        uploader_username = str(
+            raw_entry.get("uploader") or raw_entry.get("uploader_id") or ""
+        ).strip().lstrip("@")
+
         items.append(
             {
+                "id": str(raw_entry.get("id") or ""),
                 "url": item_url,
-                "title": str(raw_entry.get("title") or ""),
+                "title": raw_title,
+                "caption": caption,
+                "description": raw_desc,
+                "hashtags": _hashtags(raw_entry, raw_title, raw_desc),
+                "author": channel_name,
+                "author_username": uploader_username,
+                "channel": channel_name,
                 "thumbnail": thumbnail,
+                "duration": _number(raw_entry.get("duration")),
+                "views": _number(raw_entry.get("view_count")),
+                "likes": _number(raw_entry.get("like_count")),
+                "comments": _number(raw_entry.get("comment_count")),
+                "shares": _number(raw_entry.get("repost_count")),
+                "published_at": _published_at(raw_entry),
             }
         )
     return {
         "source": str(info.get("extractor_key") or info.get("extractor") or "generic").lower(),
+        "channel_title": str(info.get("title") or info.get("uploader") or ""),
+        "channel_url": str(info.get("webpage_url") or url),
         "count": len(items),
         "items": items,
     }
