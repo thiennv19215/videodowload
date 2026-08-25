@@ -38,21 +38,47 @@ Dự án được thiết kế theo **nguyên lý Zero-Disk & Strategy Pattern**
    - `SssTikLinkProvider`: Bóc tách trực tiếp video TikTok không watermark (Tier 1 siêu nhanh ~0.5s).
    - `YtDlpLinkProvider`: Bóc tách fallback cho mọi nền tảng (YouTube, Facebook, Douyin, v.v.).
 
-### 2. Cách thêm một Nền tảng / Provider Mới (Chỉ mất 5 phút):
-Để tích hợp thêm một trang web/nền tảng mới (ví dụ: Threads, Instagram, Bilibili), bạn chỉ cần mở file [`core/link_providers.py`](core/link_providers.py) và tạo class kế thừa `BaseLinkProvider`:
+### 2. Cấu Trúc File & Module:
+```text
+├── core/
+│   ├── channel_scanner.py      # 📡 CHUYÊN QUÉT KÊNH: Quét danh sách video profile/channel
+│   ├── video_service.py        # 🎬 CHUYÊN TẢI VIDEO: Bóc tách video đơn lẻ, chọn format, caption
+│   ├── stream_proxy.py         # ⚡ CHUYÊN STREAM PROXY: Chunking, Range 206, truyền trực tiếp
+│   ├── token_store.py          # 🔑 CHUYÊN TOKEN: Quản lý Delivery Token trong RAM có TTL
+│   ├── lightweight_api.py      # 📦 Facade re-exporting cho tương thích ngược
+│   ├── security.py             # 🛡️ Chặn SSRF, DNS check, IP Private, làm sạch URL
+│   ├── auth.py                 # 🔑 Xác thực API Key, Bearer Token
+│   ├── api_key_store.py        # 🗄️ Quản lý API Key SQLite
+│   ├── rate_limit.py           # ⏱️ Sliding window rate limiter trong RAM
+│   ├── user_agents.py          # 📱 User-Agent rotation pool
+│   ├── file_safety.py          # 🔒 Chống Path Traversal
+│   ├── ytdlp_options.py        # ⚙️ Cookies.txt và cấu hình Proxy yt-dlp
+│   └── providers/              # 🔌 CÁC BỘ BÓC TÁCH NỀN TẢNG ĐỘC LẬP
+│       ├── __init__.py         # Export các Providers
+│       ├── base.py             # BaseProvider & ProviderError
+│       ├── registry.py         # ProviderRegistry điều phối
+│       ├── tiktok.py           # TikTokProvider
+│       ├── douyin.py           # DouyinProvider
+│       ├── facebook.py         # FacebookProvider
+│       ├── youtube.py          # YouTubeProvider
+│       └── generic.py          # GenericProvider
+├── main.py                     # 🌐 FastAPI App & REST API Routes
+```
+
+### 3. Cách thêm một Nền tảng / Provider Mới (Chỉ mất 5 phút):
+Để tích hợp thêm một trang web/nền tảng mới (ví dụ: Threads, Instagram, Bilibili), bạn chỉ cần tạo file mới trong `core/providers/` kế thừa `BaseProvider`:
 
 ```python
-from core.link_providers import BaseLinkProvider
+from core.providers.base import BaseProvider
 
-class MyNewPlatformProvider(BaseLinkProvider):
-    name = "my-platform"
+class InstagramProvider(BaseProvider):
+    name = "instagram"
     platform = "instagram"
 
     def can_handle(self, url: str) -> bool:
         return "instagram.com" in url
 
     def extract(self, url: str) -> dict:
-        # Bóc tách metadata và trả về dictionary chuẩn
         return {
             "id": "123",
             "title": "My Title",
@@ -69,10 +95,7 @@ class MyNewPlatformProvider(BaseLinkProvider):
             "_link_provider": self.name,
         }
 ```
-Sau đó đăng ký vào `LinkProviderRegistry` trong `core/link_providers.py`:
-```python
-self.providers = [SssTikLinkProvider(), MyNewPlatformProvider(), YtDlpLinkProvider()]
-```
+Sau đó đăng ký vào `ProviderRegistry` trong [`core/providers/registry.py`](core/providers/registry.py).
 
 ### 3. Chạy thử nghiệm & Kiểm thử Local:
 ```bash
