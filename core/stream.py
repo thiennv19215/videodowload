@@ -1,26 +1,118 @@
 import mimetypes
 import os
 import re
+import secrets
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterator
-from typing import BinaryIO
+from typing import Any, BinaryIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, build_opener
 
 from core.security import PublicNetworkRedirectHandler, validate_public_http_url
-from core.token_store import DownloadTooLargeError, max_download_bytes, token_store
 
-_stream_slots = threading.BoundedSemaphore(
-    max(1, int(os.getenv("MAX_CONCURRENT_STREAMS", "30")))
-)
+# ==============================================================================
+# 1. ERRORS & CONSTANTS
+# ==============================================================================
+class DownloadTooLargeError(RuntimeError):
+    """Lỗi khi video vượt quá dung lượng tối đa máy chủ cho phép."""
+
+
+def max_download_bytes() -> int:
+    return max(1, int(os.getenv("MAX_DOWNLOAD_MB", "500"))) * 1024 * 1024
+
+
+class InvalidTokenError(ValueError):
+    """Lỗi token stream không tồn tại hoặc đã hết hạn."""
+
+
+class TokenUseLimitError(InvalidTokenError):
+    """Lỗi token stream đã dùng vượt quá số lần cho phép."""
 
 
 class UpstreamStreamError(RuntimeError):
+    """Lỗi kết nối từ nguồn video gốc khi đang stream."""
     def __init__(self, message: str, status_code: int = 502) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+# ==============================================================================
+# 2. IN-MEMORY DELIVERY TOKEN STORE (TTL + MAX USES)
+# ==============================================================================
+class ExpiringTokenStore:
+    """Kho lưu trữ Delivery Token trong RAM, tự động giải phóng khi hết hạn."""
+
+    def __init__(self) -> None:
+        self._items: OrderedDict[str, tuple[float, str, dict]] = OrderedDict()
+        self._use_counts: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def _purge(self, now: float) -> None:
+        expired = [token for token, item in self._items.items() if item[0] <= now]
+        for token in expired:
+            self._items.pop(token, None)
+            self._use_counts.pop(token, None)
+        max_items = max(100, int(os.getenv("LIGHTWEIGHT_TOKEN_CACHE_SIZE", "10000")))
+        while len(self._items) >= max_items:
+            self._items.popitem(last=False)
+
+    def issue(self, kind: str, payload: dict, ttl_seconds: int | None = None) -> str:
+        ttl = ttl_seconds or max(60, int(os.getenv("LIGHTWEIGHT_TOKEN_TTL_SECONDS", "900")))
+        token = secrets.token_urlsafe(18)
+        with self._lock:
+            self._purge(time.time())
+            self._items[token] = (time.time() + ttl, kind, payload)
+            self._use_counts[token] = 0
+        return token
+
+    def get(self, token: str, expected_kind: str) -> dict:
+        clean = str(token or "").strip()
+        if not clean:
+            raise InvalidTokenError("Token không tồn tại hoặc đã hết hạn")
+        with self._lock:
+            now = time.time()
+            self._purge(now)
+            item = self._items.get(clean)
+            if item is None or item[1] != expected_kind:
+                raise InvalidTokenError("Token không tồn tại hoặc đã hết hạn")
+            self._items.move_to_end(clean)
+            return dict(item[2])
+
+    def reserve_use(self, token: str, expected_kind: str, max_uses: int) -> dict:
+        clean = str(token or "").strip()
+        payload = self.get(clean, expected_kind)
+        limit = int(max_uses)
+        if limit <= 0:
+            return payload
+
+        with self._lock:
+            self._purge(time.time())
+            if clean not in self._items:
+                raise InvalidTokenError("Token không tồn tại hoặc đã hết hạn")
+            count = self._use_counts.get(clean, 0) + 1
+            self._use_counts[clean] = count
+            if count > limit:
+                raise TokenUseLimitError("Link tải đã vượt quá số lượt sử dụng")
+        return payload
+
+    def backend_name(self) -> str:
+        return "memory"
+
+    def healthcheck(self) -> dict[str, Any]:
+        return {"ok": True, "backend": "memory"}
+
+
+token_store = ExpiringTokenStore()
+
+# ==============================================================================
+# 3. STREAM CONCURRENCY LIMITER & PROXY ENGINE
+# ==============================================================================
+_stream_slots = threading.BoundedSemaphore(
+    max(1, int(os.getenv("MAX_CONCURRENT_STREAMS", "30")))
+)
 
 
 def acquire_stream_slot() -> bool:
@@ -35,12 +127,14 @@ def release_stream_slot() -> None:
 
 def stream_target(token: str) -> dict:
     import core.lightweight_api as _api
-    payload = _api.token_store.reserve_use(
+    store = getattr(_api, "token_store", token_store)
+    validate_fn = getattr(_api, "validate_public_http_url", validate_public_http_url)
+    payload = store.reserve_use(
         token,
         "stream",
         max(1, int(os.getenv("MAX_STREAM_REQUESTS_PER_TOKEN", "8"))),
     )
-    payload["url"] = _api.validate_public_http_url(payload.get("url", ""), resolve_dns=False)
+    payload["url"] = validate_fn(payload.get("url", ""), resolve_dns=False)
     return payload
 
 
@@ -75,15 +169,18 @@ def open_stream_proxy(
     token: str,
     range_header: str | None = None,
 ) -> tuple[BinaryIO, int, dict]:
-    """Mở upstream đã ký token và chuẩn bị headers cho StreamingResponse."""
+    """Mở kết nối tới upstream và chuẩn bị headers cho StreamingResponse (Zero Disk IO)."""
     import core.lightweight_api as _api
+    validate_fn = getattr(_api, "validate_public_http_url", validate_public_http_url)
+    opener_fn = getattr(_api, "build_opener", build_opener)
+
     payload = stream_target(token)
-    media_url = _api.validate_public_http_url(payload["url"], resolve_dns=True)
+    media_url = validate_fn(payload["url"], resolve_dns=True)
     request = Request(
         media_url,
         headers=_allowed_upstream_headers(payload.get("headers") or {}, range_header),
     )
-    opener = _api.build_opener(PublicNetworkRedirectHandler())
+    opener = opener_fn(PublicNetworkRedirectHandler())
     try:
         response = opener.open(
             request,
@@ -136,6 +233,7 @@ def iter_stream_proxy(
     response: BinaryIO,
     on_close: Callable[[], None] | None = None,
 ) -> Iterator[bytes]:
+    """Stream từng chunk 256KB trực tiếp từ upstream về client với kiểm soát tốc độ và dung lượng."""
     streamed = 0
     byte_limit = max_download_bytes()
     started = time.monotonic()

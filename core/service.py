@@ -5,16 +5,24 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait, TimeoutError as FutureTimeoutError
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ThreadPoolExecutor,
+    TimeoutError as FutureTimeoutError,
+    wait,
+)
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote, urlparse
 
+import yt_dlp
+
 from core.providers import LinkProviderError, default_link_providers
 from core.security import detect_video_platform, validate_public_http_url
-from core.token_store import token_store
-from core.ytdlp_options import ytdlp_access_snapshot
+from core.stream import token_store
+from core.user_agents import get_random_mobile_headers
+from core.ytdlp_options import apply_ytdlp_access_options, ytdlp_access_snapshot
 
 logger = logging.getLogger(__name__)
 _batch_executor = ThreadPoolExecutor(
@@ -23,6 +31,9 @@ _batch_executor = ThreadPoolExecutor(
 )
 
 
+# ==============================================================================
+# 1. ERROR CLASSIFICATION
+# ==============================================================================
 class ExtractError(RuntimeError):
     def __init__(
         self,
@@ -98,6 +109,9 @@ def classify_extract_error(exc: Exception, url: str = "") -> ExtractError:
     )
 
 
+# ==============================================================================
+# 2. IN-MEMORY CACHE & SINGLEFLIGHT COORDINATOR
+# ==============================================================================
 class ExtractCoordinator:
     """Cache TTL + single-flight + giới hạn số extractor chạy đồng thời."""
 
@@ -178,6 +192,9 @@ class ExtractCoordinator:
 extract_coordinator = ExtractCoordinator()
 
 
+# ==============================================================================
+# 3. METADATA HELPERS
+# ==============================================================================
 def _number(value: Any) -> int | None:
     try:
         return int(value) if value is not None else None
@@ -400,6 +417,9 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
     return formats
 
 
+# ==============================================================================
+# 4. CORE SERVICES (SINGLE VIDEO, CHANNEL, BATCH)
+# ==============================================================================
 def _extract_raw(url: str, *, flat_playlist: bool = False, limit: int | None = None) -> dict:
     shaped_url = validate_public_http_url(url, resolve_dns=False)
     cache_key = f"{'channel' if flat_playlist else 'video'}:{limit or 0}:{shaped_url}"
@@ -430,9 +450,6 @@ def _extract_raw(url: str, *, flat_playlist: bool = False, limit: int | None = N
                         "socket_timeout": max(5, int(os.getenv("EXTRACT_SOCKET_TIMEOUT_SECONDS", "15"))),
                         "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
                     }
-                    import yt_dlp
-                    from core.user_agents import get_random_mobile_headers
-                    from core.ytdlp_options import apply_ytdlp_access_options
                     if "tiktok.com" in clean_url.lower() or detect_video_platform(clean_url) == "tiktok":
                         options["http_headers"] = get_random_mobile_headers()
                     apply_ytdlp_access_options(options, clean_url)
@@ -456,14 +473,15 @@ def extract_video(
     base_url: str | None = None,
     stream_path: str = "/api/stream",
 ) -> dict:
-    """Bóc tách video đơn lẻ và tạo link stream proxy."""
+    """Bóc tách video đơn lẻ và tạo link stream proxy an toàn."""
     resolved_base_url = (
         (base_url or os.getenv("PUBLIC_BASE_URL") or os.getenv("BACKEND_API_BASE_URL") or "https://download.meohd.io.vn")
         .strip()
         .rstrip("/")
     )
     import core.lightweight_api as _api
-    info = _api._extract_raw(url)
+    extract_raw_fn = getattr(_api, "_extract_raw", _extract_raw)
+    info = extract_raw_fn(url)
     if info.get("_type") in {"playlist", "multi_video"}:
         raise ExtractError("URL này là channel/playlist; hãy dùng /api/channel")
     if not stream_path.startswith("/"):
@@ -515,6 +533,85 @@ def extract_video(
     }
 
 
+def _entry_url(entry: dict) -> str:
+    for field in ("webpage_url", "original_url", "url"):
+        value = str(entry.get(field) or "").strip()
+        if value.startswith(("http://", "https://")):
+            return value
+    extractor = str(entry.get("ie_key") or entry.get("extractor_key") or "").lower()
+    entry_id = str(entry.get("id") or "").strip()
+    if "youtube" in extractor and entry_id:
+        return f"https://www.youtube.com/watch?v={entry_id}"
+    if "tiktok" in extractor and entry_id:
+        uploader = str(entry.get("uploader") or entry.get("uploader_id") or "").strip().lstrip("@")
+        if uploader:
+            return f"https://www.tiktok.com/@{uploader}/video/{entry_id}"
+        return f"https://www.tiktok.com/video/{entry_id}"
+    return ""
+
+
+def extract_channel(url: str, limit: int = 30) -> dict:
+    """Quét danh sách N video mới nhất từ Channel/Profile/Playlist."""
+    import core.lightweight_api as _api
+    extract_raw_fn = getattr(_api, "_extract_raw", _extract_raw)
+    info = extract_raw_fn(url, flat_playlist=True, limit=limit)
+    entries = info.get("entries") or []
+    items = []
+    for raw_entry in entries:
+        if len(items) >= limit or not isinstance(raw_entry, dict):
+            break
+        item_url = _entry_url(raw_entry)
+        if not item_url:
+            continue
+        thumbnail = raw_entry.get("thumbnail")
+        if not thumbnail and raw_entry.get("thumbnails"):
+            thumbnail = raw_entry["thumbnails"][-1].get("url")
+
+        raw_title = str(raw_entry.get("title") or "")
+        raw_desc = str(raw_entry.get("description") or "")
+        caption = raw_desc or raw_title
+        channel_name = str(
+            raw_entry.get("channel")
+            or raw_entry.get("uploader")
+            or info.get("uploader")
+            or info.get("channel")
+            or info.get("title")
+            or ""
+        )
+        uploader_username = str(
+            raw_entry.get("uploader") or raw_entry.get("uploader_id") or ""
+        ).strip().lstrip("@")
+
+        items.append(
+            {
+                "id": str(raw_entry.get("id") or ""),
+                "url": item_url,
+                "title": raw_title,
+                "caption": caption,
+                "description": raw_desc,
+                "hashtags": _hashtags(raw_entry, raw_title, raw_desc),
+                "author": channel_name,
+                "author_username": uploader_username,
+                "channel": channel_name,
+                "thumbnail": thumbnail,
+                "duration": _number(raw_entry.get("duration")),
+                "views": _number(raw_entry.get("view_count")),
+                "likes": _number(raw_entry.get("like_count")),
+                "comments": _number(raw_entry.get("comment_count")),
+                "shares": _number(raw_entry.get("repost_count")),
+                "published_at": _published_at(raw_entry),
+            }
+        )
+
+    return {
+        "source": str(info.get("extractor_key") or info.get("extractor") or "generic").lower(),
+        "channel_title": str(info.get("title") or info.get("uploader") or ""),
+        "channel_url": str(info.get("webpage_url") or url),
+        "count": len(items),
+        "items": items,
+    }
+
+
 def extract_batch(
     urls: list[str],
     max_workers: int,
@@ -528,7 +625,8 @@ def extract_batch(
 
     def _task(item_url: str) -> tuple[str, dict]:
         import core.lightweight_api as _api
-        return item_url, _api.extract_video(item_url, base_url, stream_path=stream_path)
+        extract_fn = getattr(_api, "extract_video", extract_video)
+        return item_url, extract_fn(item_url, base_url, stream_path=stream_path)
 
     workers = max(1, min(int(max_workers), 10, len(clean_urls)))
     remaining_urls = iter(clean_urls)
