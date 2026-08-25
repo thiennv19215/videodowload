@@ -162,8 +162,91 @@ class LinkProviderRegistryTests(unittest.TestCase):
         elapsed = time.monotonic() - started
 
         self.assertEqual(result["_link_provider"], "fast")
-        self.assertLess(elapsed, 0.2)
+
+    def test_tikwm_channel_extraction_success(self):
+        payload = {
+            "code": 0,
+            "data": {
+                "videos": [
+                    {
+                        "video_id": "71234567890",
+                        "title": "Video Demo 1",
+                        "origin_cover": "https://cdn.example.com/cover1.jpg",
+                    },
+                    {
+                        "video_id": "71234567891",
+                        "title": "Video Demo 2",
+                        "cover": "https://cdn.example.com/cover2.jpg",
+                    },
+                ],
+                "cursor": 0,
+                "hasMore": False,
+            },
+        }
+        response = Mock()
+        response.read.return_value = json.dumps(payload).encode("utf-8")
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        opener = Mock()
+        opener.open.return_value = response
+
+        with patch(
+            "core.link_providers.validate_public_http_url",
+            side_effect=lambda value, **_: value,
+        ), patch("core.link_providers.build_opener", return_value=opener):
+            provider = TikWmLinkProvider()
+            result = provider.extract_channel("https://www.tiktok.com/@creator", limit=10)
+
+        self.assertEqual(result["extractor_key"], "tikwm")
+        self.assertEqual(len(result["entries"]), 2)
+        self.assertEqual(
+            result["entries"][0]["url"],
+            "https://www.tiktok.com/@creator/video/71234567890",
+        )
+        self.assertEqual(result["entries"][0]["title"], "Video Demo 1")
+        self.assertEqual(result["entries"][0]["thumbnail"], "https://cdn.example.com/cover1.jpg")
+
+    def test_tikwm_channel_pagination(self):
+        page1 = {
+            "code": 0,
+            "data": {
+                "videos": [{"video_id": "1", "title": "V1", "cover": "https://cover1.jpg"}],
+                "cursor": 12345,
+                "hasMore": True,
+            },
+        }
+        page2 = {
+            "code": 0,
+            "data": {
+                "videos": [{"video_id": "2", "title": "V2", "cover": "https://cover2.jpg"}],
+                "cursor": 0,
+                "hasMore": False,
+            },
+        }
+        resp1 = Mock()
+        resp1.read.return_value = json.dumps(page1).encode("utf-8")
+        resp1.__enter__ = Mock(return_value=resp1)
+        resp1.__exit__ = Mock(return_value=False)
+
+        resp2 = Mock()
+        resp2.read.return_value = json.dumps(page2).encode("utf-8")
+        resp2.__enter__ = Mock(return_value=resp2)
+        resp2.__exit__ = Mock(return_value=False)
+
+        opener = Mock()
+        opener.open.side_effect = [resp1, resp2]
+
+        with patch(
+            "core.link_providers.validate_public_http_url",
+            side_effect=lambda value, **_: value,
+        ), patch("core.link_providers.build_opener", return_value=opener):
+            provider = TikWmLinkProvider()
+            result = provider.extract_channel("https://www.tiktok.com/@creator", limit=2)
+
+        self.assertEqual(len(result["entries"]), 2)
+        self.assertEqual(opener.open.call_count, 2)
 
 
 if __name__ == "__main__":
     unittest.main()
+

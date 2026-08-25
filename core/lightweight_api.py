@@ -352,8 +352,12 @@ def _extract_raw(url: str, *, flat_playlist: bool = False, limit: Optional[int] 
         clean_url = validate_public_http_url(shaped_url, resolve_dns=True)
         try:
             if flat_playlist:
-                with yt_dlp.YoutubeDL(_ydl_options(flat_playlist=True, limit=limit)) as ydl:
-                    info = ydl.extract_info(clean_url, download=False)
+                channel_info = default_link_providers.extract_channel(clean_url, limit=limit or 30)
+                if channel_info is not None:
+                    info = channel_info
+                else:
+                    with yt_dlp.YoutubeDL(_ydl_options(flat_playlist=True, limit=limit)) as ydl:
+                        info = ydl.extract_info(clean_url, download=False)
             else:
                 info = default_link_providers.extract(clean_url)
         except LinkProviderError as exc:

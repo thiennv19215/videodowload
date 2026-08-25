@@ -386,7 +386,7 @@ docker compose up -d --scale download-worker-tiktok=3 --scale download-worker-fa
 Provider mặc định được đăng ký theo thứ tự:
 
 1. `ssstik` chỉ nhận URL TikTok và trả link video trực tiếp.
-2. `tikwm` là fallback API thứ hai cho TikTok.
+2. `tikwm` là fallback API thứ hai cho TikTok (hỗ trợ cả bóc video đơn lẫn quét toàn bộ profile/kênh qua API user/posts).
 3. `yt-dlp` là fallback tổng quát cho TikTok và các nền tảng còn lại.
 
 Có thể thêm một bên tích hợp mới bằng cách kế thừa `BaseLinkProvider` rồi gọi
@@ -397,6 +397,7 @@ ENABLE_SSSTIK_PROVIDER=true
 TIKTOK_SSSTIK_API_URL=https://ssstik.io/abc?url=dl
 ENABLE_TIKWM_PROVIDER=true
 TIKTOK_TIKWM_API_URL=https://www.tikwm.com/api/
+TIKTOK_TIKWM_USER_POSTS_API_URL=https://www.tikwm.com/api/user/posts
 TIKTOK_PROVIDER_TIMEOUT_SECONDS=10
 ```
 

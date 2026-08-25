@@ -270,12 +270,24 @@ class TikTokDownloader(BaseDownloader):
         )
 
     def get_channel_videos(self, username_or_url: str, limit: int = 10, **kwargs) -> List[str]:
-        """Cào danh sách video ID mới nhất từ kênh TikTok."""
+        """Cào danh sách video ID mới nhất từ kênh TikTok (ưu tiên TikWM, fallback yt-dlp)."""
         username = self.extract_username(username_or_url)
         if not username:
             return []
 
         channel_url = f"https://www.tiktok.com/@{username}"
+        try:
+            from core.link_providers import TikWmLinkProvider
+            tikwm_provider = TikWmLinkProvider()
+            if tikwm_provider.can_handle_channel(channel_url):
+                res = tikwm_provider.extract_channel(channel_url, limit=limit)
+                entries = res.get("entries") or []
+                urls = [str(item.get("url") or "").strip() for item in entries if str(item.get("url") or "").strip()]
+                if urls:
+                    return urls[:limit]
+        except Exception:
+            pass
+
         cmd = [
             sys.executable, "-m", "yt_dlp",
             "--flat-playlist",
@@ -291,3 +303,4 @@ class TikTokDownloader(BaseDownloader):
             return [f"https://www.tiktok.com/@{username}/video/{vid}" for vid in unique_ids[:limit]]
         except Exception:
             return []
+

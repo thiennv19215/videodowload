@@ -143,6 +143,20 @@ class SssTikLinkProvider(BaseLinkProvider):
         }
 
 
+def extract_tiktok_username(channel_input: str) -> str:
+    text = str(channel_input or "").strip()
+    if not text:
+        return ""
+    if text.startswith("@"):
+        return text.lstrip("@").split("/")[0].split("?")[0].strip()
+    match = re.search(r"tiktok\.com/@([a-zA-Z0-9_.-]+)", text)
+    if match:
+        return match.group(1).strip()
+    if "/" not in text and not text.startswith("http"):
+        return text.strip().lstrip("@")
+    return ""
+
+
 class TikWmLinkProvider(BaseLinkProvider):
     """Luồng TikTok riêng: lấy link no-watermark trực tiếp từ TikWM."""
 
@@ -153,6 +167,10 @@ class TikWmLinkProvider(BaseLinkProvider):
     def can_handle(self, url: str) -> bool:
         enabled = os.getenv("ENABLE_TIKWM_PROVIDER", "true").lower() in {"true", "1", "yes"}
         return enabled and url_matches_hosts(url, TIKTOK_HOSTS)
+
+    def can_handle_channel(self, url: str) -> bool:
+        enabled = os.getenv("ENABLE_TIKWM_PROVIDER", "true").lower() in {"true", "1", "yes"}
+        return enabled and bool(extract_tiktok_username(url))
 
     @staticmethod
     def _media_format(
@@ -259,6 +277,90 @@ class TikWmLinkProvider(BaseLinkProvider):
             "_link_provider": self.name,
         }
 
+    def extract_channel(self, url: str, limit: int = 30) -> dict:
+        """Quét danh sách video mới nhất của profile TikTok qua TikWM user posts API."""
+        username = extract_tiktok_username(url)
+        if not username:
+            raise LinkProviderError("Không tìm thấy username TikTok hợp lệ trong URL")
+
+        endpoint = os.getenv("TIKTOK_TIKWM_USER_POSTS_API_URL", "https://www.tikwm.com/api/user/posts").strip()
+        endpoint = validate_public_http_url(endpoint, resolve_dns=True)
+
+        items: list[dict] = []
+        cursor = 0
+        target_limit = max(1, limit)
+        timeout = max(3, int(os.getenv("TIKTOK_PROVIDER_TIMEOUT_SECONDS", "10")))
+
+        while len(items) < target_limit:
+            page_count = min(target_limit - len(items), 50)
+            request = Request(
+                endpoint,
+                data=urlencode({
+                    "unique_id": username,
+                    "count": str(page_count),
+                    "cursor": str(cursor),
+                }).encode("utf-8"),
+                headers={
+                    "Accept": "application/json",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                },
+                method="POST",
+            )
+            try:
+                opener = build_opener(PublicNetworkRedirectHandler())
+                with opener.open(request, timeout=timeout) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+            except Exception as exc:
+                if items:
+                    break
+                raise LinkProviderError(f"TikWM User Posts API không phản hồi hợp lệ: {exc}") from exc
+
+            if not isinstance(payload, dict) or payload.get("code") != 0:
+                if items:
+                    break
+                msg = str(payload.get("msg") or "TikWM không lấy được danh sách video của user") if isinstance(payload, dict) else "Phản hồi TikWM không hợp lệ"
+                raise LinkProviderError(msg)
+
+            data = payload.get("data")
+            if not isinstance(data, dict):
+                if items:
+                    break
+                raise LinkProviderError("TikWM không trả dữ liệu user")
+
+            videos = data.get("videos")
+            if not isinstance(videos, list) or not videos:
+                break
+
+            for video in videos:
+                if not isinstance(video, dict):
+                    continue
+                video_id = str(video.get("video_id") or video.get("id") or "").strip()
+                item_url = f"https://www.tiktok.com/@{username}/video/{video_id}" if video_id else str(video.get("play") or "")
+                if not item_url:
+                    continue
+                thumbnail = video.get("origin_cover") or video.get("cover")
+                items.append({
+                    "url": item_url,
+                    "title": str(video.get("title") or ""),
+                    "thumbnail": thumbnail,
+                })
+                if len(items) >= target_limit:
+                    break
+
+            cursor = data.get("cursor")
+            has_more = data.get("hasMore")
+            if not has_more or not cursor:
+                break
+
+        if not items:
+            raise LinkProviderError("Kênh TikTok chưa có video hoặc tài khoản đang ở chế độ riêng tư")
+
+        return {
+            "extractor_key": "tikwm",
+            "entries": items,
+        }
+
 
 class YtDlpLinkProvider(BaseLinkProvider):
     """Fallback tổng quát cho mọi nền tảng yt-dlp hỗ trợ."""
@@ -349,6 +451,17 @@ class LinkProviderRegistry:
                 failures.append(provider.name)
         detail = ", ".join(dict.fromkeys(failures)) or "không có provider phù hợp"
         raise LinkProviderError(f"Không thể bóc link tải; provider thất bại: {detail}")
+
+    def extract_channel(self, url: str, limit: int = 30) -> Optional[dict]:
+        for provider in self.providers:
+            if hasattr(provider, "can_handle_channel") and provider.can_handle_channel(url):
+                try:
+                    result = provider.extract_channel(url, limit=limit)
+                    if isinstance(result, dict) and result.get("entries"):
+                        return result
+                except Exception as exc:
+                    logger.warning("Provider %s failed channel extraction for %s: %s", provider.name, url, exc)
+        return None
 
     def snapshot(self) -> list[dict]:
         return [
