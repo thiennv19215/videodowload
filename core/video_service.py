@@ -400,15 +400,46 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
     return formats
 
 
-def _extract_raw(url: str) -> dict:
+def _extract_raw(url: str, *, flat_playlist: bool = False, limit: int | None = None) -> dict:
     shaped_url = validate_public_http_url(url, resolve_dns=False)
-    cache_key = f"video:0:{shaped_url}"
-    ttl = max(0, int(os.getenv("EXTRACT_CACHE_TTL_SECONDS", "90")))
+    cache_key = f"{'channel' if flat_playlist else 'video'}:{limit or 0}:{shaped_url}"
+    ttl = max(
+        0,
+        int(
+            os.getenv(
+                "CHANNEL_CACHE_TTL_SECONDS" if flat_playlist else "EXTRACT_CACHE_TTL_SECONDS",
+                "120" if flat_playlist else "90",
+            )
+        ),
+    )
 
     def _produce() -> dict:
         clean_url = validate_public_http_url(shaped_url, resolve_dns=True)
         try:
-            info = default_link_providers.extract(clean_url)
+            if flat_playlist:
+                channel_info = default_link_providers.extract_channel(clean_url, limit=limit or 30)
+                if channel_info is not None:
+                    info = channel_info
+                else:
+                    options: dict[str, Any] = {
+                        "quiet": True,
+                        "no_warnings": True,
+                        "skip_download": True,
+                        "extract_flat": "in_playlist",
+                        "playlistend": limit or 30,
+                        "socket_timeout": max(5, int(os.getenv("EXTRACT_SOCKET_TIMEOUT_SECONDS", "15"))),
+                        "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
+                    }
+                    import yt_dlp
+                    from core.user_agents import get_random_mobile_headers
+                    from core.ytdlp_options import apply_ytdlp_access_options
+                    if "tiktok.com" in clean_url.lower() or detect_video_platform(clean_url) == "tiktok":
+                        options["http_headers"] = get_random_mobile_headers()
+                    apply_ytdlp_access_options(options, clean_url)
+                    with yt_dlp.YoutubeDL(options) as ydl:
+                        info = ydl.extract_info(clean_url, download=False)
+            else:
+                info = default_link_providers.extract(clean_url)
         except LinkProviderError as exc:
             raise classify_extract_error(exc, clean_url) from exc
         except Exception as exc:
