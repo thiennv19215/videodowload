@@ -215,15 +215,15 @@ def extract_tiktok_username(channel_input: str) -> str:
 
 
 class TikWmLinkProvider(BaseLinkProvider):
-    """Luồng TikTok riêng: lấy link no-watermark trực tiếp từ TikWM."""
+    """Provider TikWM: chuyên biệt cho quét kênh profile TikTok."""
 
     name = "tikwm"
     platform = "tiktok"
-    parallel_group = "tiktok-direct"
+    parallel_group = ""
 
     def can_handle(self, url: str) -> bool:
-        enabled = os.getenv("ENABLE_TIKWM_PROVIDER", "true").lower() in {"true", "1", "yes"}
-        return enabled and url_matches_hosts(url, TIKTOK_HOSTS)
+        # Vô hiệu hóa tải video đơn lẻ qua TikWM do bị Cloudflare chặn trên cloud
+        return False
 
     def can_handle_channel(self, url: str) -> bool:
         enabled = os.getenv("ENABLE_TIKWM_PROVIDER", "true").lower() in {"true", "1", "yes"}
@@ -454,7 +454,7 @@ class LinkProviderRegistry:
 
     def __init__(self, providers: Iterable[BaseLinkProvider] | None = None) -> None:
         self.providers = list(
-            providers or [SssTikLinkProvider(), TikWmLinkProvider(), YtDlpLinkProvider()]
+            providers or [SssTikLinkProvider(), YtDlpLinkProvider(), TikWmLinkProvider()]
         )
 
     def register(self, provider: BaseLinkProvider, priority: int = 0) -> None:
