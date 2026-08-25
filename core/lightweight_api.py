@@ -318,7 +318,7 @@ def release_stream_slot() -> None:
     _stream_slots.release()
 
 
-def _ydl_options(*, flat_playlist: bool = False, limit: Optional[int] = None) -> dict:
+def _ydl_options(*, flat_playlist: bool = False, limit: Optional[int] = None, url: str = "") -> dict:
     options: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -327,8 +327,9 @@ def _ydl_options(*, flat_playlist: bool = False, limit: Optional[int] = None) ->
         "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
         "extract_flat": "in_playlist" if flat_playlist else False,
         "noplaylist": not flat_playlist,
-        "http_headers": get_random_mobile_headers(),
     }
+    if "tiktok.com" in str(url).lower() or detect_video_platform(url) == "tiktok":
+        options["http_headers"] = get_random_mobile_headers()
     if limit:
         options["playlistend"] = limit
     cookie_file = os.getenv("YTDLP_COOKIES_FILE", "").strip()
@@ -358,7 +359,7 @@ def _extract_raw(url: str, *, flat_playlist: bool = False, limit: Optional[int] 
                 if channel_info is not None:
                     info = channel_info
                 else:
-                    with yt_dlp.YoutubeDL(_ydl_options(flat_playlist=True, limit=limit)) as ydl:
+                    with yt_dlp.YoutubeDL(_ydl_options(flat_playlist=True, limit=limit, url=clean_url)) as ydl:
                         info = ydl.extract_info(clean_url, download=False)
             else:
                 info = default_link_providers.extract(clean_url)
