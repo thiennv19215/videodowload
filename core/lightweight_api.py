@@ -39,6 +39,7 @@ from core.security import (
     detect_video_platform,
     validate_public_http_url,
 )
+from core.user_agents import get_random_mobile_headers, get_random_mobile_user_agent
 
 
 logger = logging.getLogger(__name__)
@@ -326,10 +327,7 @@ def _ydl_options(*, flat_playlist: bool = False, limit: Optional[int] = None) ->
         "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
         "extract_flat": "in_playlist" if flat_playlist else False,
         "noplaylist": not flat_playlist,
-        "http_headers": {
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-            "Accept-Language": "en-US,en;q=0.9",
-        },
+        "http_headers": get_random_mobile_headers(),
     }
     if limit:
         options["playlistend"] = limit
