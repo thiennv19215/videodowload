@@ -18,6 +18,7 @@ from core.api_key_store import (
 from core.lightweight_api import (
     ExtractError,
     extract_video,
+    iter_stream_proxy,
     open_stream_proxy,
 )
 
@@ -27,6 +28,32 @@ URL_REGEX = re.compile(
     r"https?://[^\s<>\"']+",
     re.IGNORECASE,
 )
+TELEGRAM_UPLOAD_HARD_LIMIT_MB = 50
+
+
+def _telegram_upload_limit_bytes() -> int:
+    """Return a configurable upload limit that cannot exceed Telegram's API cap."""
+    try:
+        configured_mb = int(os.getenv("TELEGRAM_MAX_UPLOAD_MB", "50"))
+    except ValueError:
+        configured_mb = TELEGRAM_UPLOAD_HARD_LIMIT_MB
+    return min(
+        TELEGRAM_UPLOAD_HARD_LIMIT_MB,
+        max(1, configured_mb),
+    ) * 1024 * 1024
+
+
+def _collect_stream_bytes(chunks, byte_limit: int) -> bytes:
+    """Collect a bounded stream for Telegram's multipart upload API."""
+    buffer = io.BytesIO()
+    for chunk in chunks:
+        if buffer.tell() + len(chunk) > byte_limit:
+            raise ValueError("Video vượt quá giới hạn upload Telegram")
+        buffer.write(chunk)
+    payload = buffer.getvalue()
+    if not payload:
+        raise ValueError("Nguồn video trả về nội dung rỗng")
+    return payload
 
 
 class TelegramBotService:
@@ -467,16 +494,16 @@ class TelegramBotService:
                     if token:
                         upstream, _status_code, stream_headers = open_stream_proxy(token)
                         try:
+                            upload_limit = _telegram_upload_limit_bytes()
                             content_length = int(stream_headers.get("Content-Length", 0) or 0)
-                            # Telegram Bot API cho phép upload video lên tới 50MB
-                            if 0 < content_length <= 50 * 1024 * 1024:
-                                chunks = []
-                                while True:
-                                    chunk = upstream.read(65536)
-                                    if not chunk:
-                                        break
-                                    chunks.append(chunk)
-                                video_bytes = b"".join(chunks)
+                            # Telegram Bot API cho phép upload video lên tới 50MB.
+                            # Vẫn kiểm tra số byte thực đọc vì upstream có thể khai báo sai.
+                            if content_length <= upload_limit:
+                                streamed = iter_stream_proxy(upstream)
+                                try:
+                                    video_bytes = _collect_stream_bytes(streamed, upload_limit)
+                                finally:
+                                    streamed.close()
                                 res = self.send_video_file(
                                     chat_id,
                                     video_bytes=video_bytes,
