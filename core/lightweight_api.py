@@ -43,7 +43,79 @@ _batch_executor = ThreadPoolExecutor(
 
 
 class ExtractError(RuntimeError):
-    pass
+    def __init__(
+        self,
+        message: str,
+        code: str = "extract_failed",
+        status_code: int = 400,
+        detail: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status_code = status_code
+        self.detail = detail or message
+
+
+def classify_extract_error(exc: Exception, url: str = "") -> ExtractError:
+    """Phân loại lỗi kỹ thuật thành lỗi thực tế dễ hiểu cho client và người dùng."""
+    if isinstance(exc, ExtractError):
+        return exc
+
+    err_str = str(exc).lower()
+
+    # 1. Video không tồn tại / Đã bị xóa
+    if any(k in err_str for k in ("not found", "404", "does not exist", "video unavailable", "video has been removed", "deleted", "no video found", "không tìm thấy", "unexpected response from webpage request")):
+        return ExtractError(
+            message="Video không tồn tại hoặc đã bị tác giả gỡ bỏ khỏi nền tảng",
+            code="video_not_found",
+            status_code=404,
+            detail=str(exc),
+        )
+
+    # 2. Video riêng tư / Yêu cầu đăng nhập / Bản quyền
+    if any(k in err_str for k in ("private", "riêng tư", "sign in", "login required", "confirm your age", "members-only", "forbidden", "403", "copyright")):
+        return ExtractError(
+            message="Video đang ở chế độ riêng tư, giới hạn người xem hoặc yêu cầu đăng nhập",
+            code="video_private_or_restricted",
+            status_code=403,
+            detail=str(exc),
+        )
+
+    # 3. Kênh không hợp lệ / không có video công khai
+    if any(k in err_str for k in ("unable to recognize tab", "user not found", "account not found", "no public videos", "không có video")):
+        return ExtractError(
+            message="Không tìm thấy kênh hoặc kênh chưa có video công khai nào",
+            code="channel_not_found",
+            status_code=404,
+            detail=str(exc),
+        )
+
+    # 4. Bị nền tảng rate limit / CAPTCHA
+    if any(k in err_str for k in ("rate limit", "too many requests", "429", "captcha", "slider", "turnstile")):
+        return ExtractError(
+            message="Máy chủ nền tảng tạm thời giới hạn tần suất yêu cầu (Rate Limit). Vui lòng thử lại sau vài giây",
+            code="platform_rate_limited",
+            status_code=429,
+            detail=str(exc),
+        )
+
+    # 5. Quá hạn kết nối (Timeout)
+    if any(k in err_str for k in ("timeout", "timed out", "connection reset", "connection aborted", "broken pipe")):
+        return ExtractError(
+            message="Thời gian kết nối đến máy chủ mạng xã hội quá hạn. Vui lòng thử lại",
+            code="upstream_timeout",
+            status_code=504,
+            detail=str(exc),
+        )
+
+    # Mặc định
+    return ExtractError(
+        message=f"Không thể bóc dữ liệu từ URL này: {exc}",
+        code="extract_failed",
+        status_code=400,
+        detail=str(exc),
+    )
 
 
 class InvalidTokenError(ValueError):
@@ -264,11 +336,11 @@ def _extract_raw(url: str, *, flat_playlist: bool = False, limit: int | None = N
             else:
                 info = default_link_providers.extract(clean_url)
         except LinkProviderError as exc:
-            raise ExtractError(f"Không thể bóc dữ liệu từ URL này: {exc}") from exc
+            raise classify_extract_error(exc, clean_url) from exc
         except Exception as exc:
-            raise ExtractError(f"Không thể bóc dữ liệu từ URL này: {exc}") from exc
+            raise classify_extract_error(exc, clean_url) from exc
         if not isinstance(info, dict):
-            raise ExtractError("Extractor không trả về dữ liệu hợp lệ")
+            raise ExtractError("Máy chủ không trả về cấu trúc dữ liệu hợp lệ", code="invalid_response", status_code=502)
         return info
 
     return extract_coordinator.run(cache_key, _produce, ttl)

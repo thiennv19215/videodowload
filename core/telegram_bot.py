@@ -16,6 +16,7 @@ from core.api_key_store import (
     dynamic_api_key_store,
 )
 from core.lightweight_api import (
+    ExtractError,
     extract_video,
     open_stream_proxy,
 )
@@ -510,6 +511,11 @@ class TelegramBotService:
             if status_msg_id:
                 self._api_call("deleteMessage", data={"chat_id": chat_id, "message_id": status_msg_id})
 
+        except ExtractError as exc:
+            err_text = f"⚠️ <b>Không thể tải video:</b> {html.escape(exc.message)}"
+            self.send_message(chat_id, err_text, reply_to_message_id=message_id)
+            if status_msg_id:
+                self._api_call("deleteMessage", data={"chat_id": chat_id, "message_id": status_msg_id})
         except Exception as exc:
             logger.exception("Lỗi xử lý video cho Telegram")
             err_text = f"❌ <b>Không thể tải video:</b> {html.escape(str(exc))}"

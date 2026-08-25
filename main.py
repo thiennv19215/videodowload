@@ -208,7 +208,14 @@ def extract_download_options(req: ExtractRequest, request: Request):
     try:
         return extract_video(req.url, _public_base_url(request))
     except ExtractError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+                "detail": exc.detail,
+            },
+        ) from exc
 
 
 # ==============================================================================
@@ -250,7 +257,14 @@ def extract_by_platform(
     try:
         return extract_video(req.url, _public_base_url(request))
     except ExtractError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+                "detail": exc.detail,
+            },
+        ) from exc
 
 
 # ==============================================================================
@@ -333,7 +347,14 @@ def list_channel_items(req: ChannelRequest):
     try:
         return extract_channel(req.url, req.limit)
     except ExtractError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+                "detail": exc.detail,
+            },
+        ) from exc
 
 
 @app.post("/v1/telegram/webhook", tags=["Telegram"], summary="Webhook nhận update từ Telegram Bot")
