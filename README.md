@@ -10,18 +10,17 @@ Dịch vụ độc lập chuyên tải video sạch logo (No-watermark) từ **T
 
 1. **Kiến trúc Modular / Strategy Pattern:**
    * Luồng trả link dùng `LinkProviderRegistry`; mỗi bên tích hợp chỉ cần implement `BaseLinkProvider`.
-   * TikTok chạy TikWM và SSSTik song song rồi fallback yt-dlp. Các nền tảng khác dùng provider yt-dlp tổng quát.
-   * Luồng tải file legacy vẫn tách theo nền tảng trong thư mục `platforms/`.
+   * **TikTok**: Bóc tách trực tiếp qua `SSSTik` (Tier 1 siêu nhanh ~0.5s, nhận diện link rút gọn `vt.tiktok.com`, `vm.tiktok.com` và link web đầy đủ, trích xuất Video không logo, Thumbnail CDN TikTok, Avatar & Tên tác giả).
+   * **Các nền tảng khác & Quét kênh**: Dùng `yt-dlp` core tối ưu (chế độ `extract_flat` không ghi đĩa).
 2. **Đa tầng dự phòng (Multi-fallback):**
-   * **TikTok:** SSSTik $\rightarrow$ TikWM API $\rightarrow$ yt-dlp $\rightarrow$ Tự động xoay IP VPS.
-   * **Douyin:** TikWM unwatermarked $\rightarrow$ yt-dlp.
-   * **Facebook:** Cào stream HD/SD $\rightarrow$ yt-dlp.
-   * **YouTube:** Luồng riêng bằng yt-dlp, hỗ trợ watch, Shorts, live và youtu.be.
+   * **TikTok:** SSSTik $\rightarrow$ yt-dlp $\rightarrow$ Tự động xoay IP VPS.
+   * **Facebook / Instagram / Douyin / Khác:** yt-dlp direct $\rightarrow$ Tự động xoay IP.
+   * **YouTube:** yt-dlp engine. *Lưu ý*: Trên các máy chủ đám mây (AWS/GCP/DO), Google chặn IP datacenter; cần cấu hình `YTDLP_COOKIES_PATH` (hoặc `YTDLP_COOKIES_CONTENT`) hoặc `YOUTUBE_PROXY` trong `.env` để xác thực.
 3. **Cơ Chế Xoay IP Đa Dạng (IP Rotator):**
    * **AWS EC2 Elastic IP:** Tự động cấp phát IP mới, gán vào VPS và giải phóng IP cũ trong 2 giây.
    * **Rotating Proxy Webhook:** Hỗ trợ gọi URL webhook để đổi IP proxy 4G/dân cư.
 4. **Quét kênh (Channel Extractor) & Tải hàng loạt đa luồng (Batch Download)**.
-5. **Sẵn sàng triển khai VPS:** Đi kèm `Dockerfile`, `docker-compose.yml`, `deploy.sh` và `video-downloader.service`.
+5. **Sẵn sàng triển khai VPS:** Đi kèm `Dockerfile` siêu nhẹ (~120MB, không cần FFmpeg), `docker-compose.yml`, và `deploy_to_vps.py`.
 
 ---
 
