@@ -53,9 +53,9 @@ class LinkProviderRegistryTests(unittest.TestCase):
         opener.open.return_value = response
 
         with patch(
-            "core.link_providers.validate_public_http_url",
+            "core.providers.tiktok.validate_public_http_url",
             side_effect=lambda value, **_: value,
-        ), patch("core.link_providers.build_opener", return_value=opener):
+        ), patch("core.providers.tiktok.build_opener", return_value=opener):
             result = SssTikLinkProvider().extract(
                 "https://www.tiktok.com/@creator/video/7597879142901697799"
             )

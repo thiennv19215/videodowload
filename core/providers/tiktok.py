@@ -1,0 +1,182 @@
+import base64
+import html
+import logging
+import os
+import re
+from urllib.parse import urlencode, urljoin
+from urllib.request import Request, build_opener
+
+from core.providers.base import BaseLinkProvider, LinkProviderError
+from core.security import (
+    TIKTOK_HOSTS,
+    PublicNetworkRedirectHandler,
+    url_matches_hosts,
+    validate_public_http_url,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class SssTikLinkProvider(BaseLinkProvider):
+    """Luồng TikTok ưu tiên cho VPS: bóc link trực tiếp từ SSSTik."""
+
+    name = "ssstik"
+    platform = "tiktok"
+    parallel_group = "tiktok-direct"
+
+    def can_handle(self, url: str) -> bool:
+        enabled = os.getenv("ENABLE_SSSTIK_PROVIDER", "true").lower() in {"true", "1", "yes"}
+        return enabled and url_matches_hosts(url, TIKTOK_HOSTS)
+
+    @staticmethod
+    def _plain_text(value: str) -> str:
+        without_tags = re.sub(r"<[^>]+>", " ", value or "")
+        return re.sub(r"\s+", " ", html.unescape(without_tags)).strip()
+
+    def extract(self, url: str) -> dict:
+        endpoint = os.getenv("TIKTOK_SSSTIK_API_URL", "https://ssstik.io/abc?url=dl").strip()
+        endpoint = validate_public_http_url(endpoint, resolve_dns=True)
+        request = Request(
+            endpoint,
+            data=urlencode({"id": url, "locale": "en", "tt": "0"}).encode("utf-8"),
+            headers={
+                "Accept": "text/html,application/xhtml+xml",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Origin": "https://ssstik.io",
+                "Referer": "https://ssstik.io/en",
+                "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
+            },
+            method="POST",
+        )
+        try:
+            opener = build_opener(PublicNetworkRedirectHandler())
+            with opener.open(
+                request,
+                timeout=max(3, int(os.getenv("TIKTOK_PROVIDER_TIMEOUT_SECONDS", "10"))),
+            ) as response:
+                body = response.read().decode("utf-8", errors="ignore")
+        except Exception as exc:
+            raise LinkProviderError(f"SSSTik không phản hồi hợp lệ: {exc}") from exc
+
+        links = re.findall(
+            r'href="([^"]+)"[^>]*class="[^"]*download[^"]*"',
+            body,
+            flags=re.IGNORECASE,
+        )
+        unique_links = list(dict.fromkeys(urljoin("https://ssstik.io/", item) for item in links))
+        if not unique_links:
+            raise LinkProviderError("SSSTik không trả link video")
+
+        formats = []
+        for index, link in enumerate(unique_links, start=1):
+            is_audio = "audio" in link.lower() or "mp3" in link.lower()
+            formats.append(
+                {
+                    "format_id": f"ssstik-audio-{index}" if is_audio else f"ssstik-{index}",
+                    "format_note": "Audio" if is_audio else "No watermark",
+                    "url": link,
+                    "ext": "mp3" if is_audio else "mp4",
+                    "vcodec": "none" if is_audio else "unknown",
+                    "acodec": "unknown",
+                    "http_headers": {
+                        "Origin": "https://ssstik.io",
+                        "Referer": "https://ssstik.io/",
+                        "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36",
+                    },
+                }
+            )
+
+        caption_match = re.search(
+            r'<p[^>]*class="[^"]*maintext[^"]*"[^>]*>(.*?)</p>',
+            body,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        caption = self._plain_text(caption_match.group(1)) if caption_match else ""
+
+        avatar_url = None
+        avatar_match = re.search(
+            r'<img[^>]*class="[^"]*result_author[^"]*"[^>]*src="([^"]+)"',
+            body,
+            flags=re.IGNORECASE,
+        )
+        if avatar_match:
+            raw_avatar_src = avatar_match.group(1).strip()
+            avatar_url = raw_avatar_src
+            if "/a/" in raw_avatar_src:
+                try:
+                    encoded_part = raw_avatar_src.split("/a/")[-1].split("?")[0]
+                    padding = 4 - (len(encoded_part) % 4)
+                    if padding != 4:
+                        encoded_part += "=" * padding
+                    decoded = base64.b64decode(encoded_part).decode("utf-8", errors="ignore")
+                    if decoded.startswith(("http://", "https://")):
+                        avatar_url = decoded
+                except Exception:
+                    pass
+
+        author_match = re.search(
+            r'<div[^>]*class="pure-u-18-24"[^>]*>.*?<h2[^>]*>(.*?)</h2>',
+            body,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        display_name = self._plain_text(author_match.group(1)) if author_match else ""
+
+        thumbnail_url = None
+        style_match = re.search(
+            r'style="[^"]*background-image:\s*url\(([^)]+)\)',
+            body,
+            flags=re.IGNORECASE,
+        )
+        if style_match:
+            raw_style_src = style_match.group(1).strip().strip("'\"")
+            thumbnail_url = raw_style_src
+            if "/p/" in raw_style_src:
+                try:
+                    encoded_part = raw_style_src.split("/p/")[-1].split("?")[0]
+                    padding = 4 - (len(encoded_part) % 4)
+                    if padding != 4:
+                        encoded_part += "=" * padding
+                    decoded = base64.b64decode(encoded_part).decode("utf-8", errors="ignore")
+                    if decoded.startswith(("http://", "https://")):
+                        thumbnail_url = decoded
+                except Exception:
+                    pass
+
+        user_match = re.search(r"tiktok\.com/@([a-zA-Z0-9_.-]+)", url)
+        username = user_match.group(1) if user_match else ""
+
+        video_id = ""
+        id_match = re.search(r"/video/(\d+)", url)
+        if id_match:
+            video_id = id_match.group(1)
+        else:
+            for link in unique_links:
+                link_id_match = re.search(r"/(\d{15,25})", link)
+                if link_id_match:
+                    video_id = link_id_match.group(1)
+                    break
+
+        return {
+            "id": video_id,
+            "title": caption or f"TikTok Video {video_id}",
+            "caption": caption,
+            "description": caption,
+            "thumbnail": thumbnail_url,
+            "duration": None,
+            "extractor_key": "TikTok",
+            "uploader": display_name or username,
+            "uploader_id": username,
+            "channel": display_name or username,
+            "channel_id": username,
+            "channel_url": f"https://www.tiktok.com/@{username}" if username else None,
+            "webpage_url": url,
+            "formats": formats,
+            "_user": {
+                "id": video_id,
+                "username": username,
+                "display_name": display_name or username,
+                "avatar_url": avatar_url,
+                "profile_url": f"https://www.tiktok.com/@{username}" if username else None,
+            },
+            "_link_provider": self.name,
+        }
