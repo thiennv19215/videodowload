@@ -3,7 +3,7 @@ services:
     image: video-downloader-service-lite:2.0.0
     build:
       context: .
-      dockerfile: Dockerfile.lite
+      dockerfile: Dockerfile
     restart: unless-stopped
     init: true
     read_only: true

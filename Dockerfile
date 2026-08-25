@@ -8,9 +8,8 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     XDG_CACHE_HOME=/tmp/.cache
 
-# Cài đặt các công cụ hệ thống cần thiết: ffmpeg, curl
+# Cài đặt các công cụ hệ thống tối thiểu: curl & ca-certificates (Không cần ffmpeg)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
     curl \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
