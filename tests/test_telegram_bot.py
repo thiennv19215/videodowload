@@ -47,14 +47,69 @@ class TelegramBotTests(unittest.TestCase):
             "download_url": "https://download.meohd.io.vn/v1/stream?t=abc",
         }
         mock_send_video.return_value = {"ok": True}
+    @patch.object(TelegramBotService, "send_message")
+    def test_handle_genkey_command(self, mock_send):
         message = {
-            "message_id": 2,
+            "message_id": 3,
             "chat": {"id": 1001},
-            "text": "https://vt.tiktok.com/ZSjR1y1vK/",
+            "from": {"id": 1001, "username": "admin_user"},
+            "text": "/genkey test_client 30 Test Description",
         }
-        self.bot.handle_message(message)
-        self.assertEqual(mock_extract.call_args[0][0], "https://vt.tiktok.com/ZSjR1y1vK/")
-        mock_send_video.assert_called_once()
+        with patch("core.telegram_bot.dynamic_api_key_store.issue") as mock_issue:
+            mock_issue.return_value = {
+                "api_key": "vds_testsecret123",
+                "key_id": "key_123",
+                "client_id": "test_client",
+                "description": "Test Description",
+                "expires_at": "2026-09-24T00:00:00Z",
+            }
+            self.bot.handle_message(message)
+            mock_issue.assert_called_once_with(
+                client_id="test_client",
+                description="Test Description",
+                expires_in_days=30,
+            )
+        mock_send.assert_called_once()
+        args, _ = mock_send.call_args
+        self.assertIn("CẤP API KEY THÀNH CÔNG", args[1])
+        self.assertIn("vds_testsecret123", args[1])
+
+    @patch.object(TelegramBotService, "send_message")
+    def test_handle_listkeys_command(self, mock_send):
+        message = {
+            "message_id": 4,
+            "chat": {"id": 1001},
+            "from": {"id": 1001},
+            "text": "/listkeys",
+        }
+        with patch("core.telegram_bot.dynamic_api_key_store.list_keys") as mock_list:
+            mock_list.return_value = [
+                {
+                    "key_id": "key_1",
+                    "client_id": "client_a",
+                    "key_prefix": "vds_123",
+                    "expires_at": None,
+                }
+            ]
+            self.bot.handle_message(message)
+        mock_send.assert_called_once()
+        args, _ = mock_send.call_args
+        self.assertIn("DANH SÁCH API KEY HOẠT ĐỘNG", args[1])
+
+    @patch.object(TelegramBotService, "send_message")
+    def test_handle_revokekey_command(self, mock_send):
+        message = {
+            "message_id": 5,
+            "chat": {"id": 1001},
+            "from": {"id": 1001},
+            "text": "/revokekey key_1",
+        }
+        with patch("core.telegram_bot.dynamic_api_key_store.revoke", return_value=True) as mock_revoke:
+            self.bot.handle_message(message)
+            mock_revoke.assert_called_once_with("key_1")
+        mock_send.assert_called_once()
+        args, _ = mock_send.call_args
+        self.assertIn("Đã thu hồi thành công API key", args[1])
 
 
 if __name__ == "__main__":

@@ -9,6 +9,12 @@ from typing import Any
 
 import requests
 
+from core.api_key_store import (
+    ApiKeyCapacityError,
+    ApiKeyStoreDisabledError,
+    ApiKeyStoreError,
+    dynamic_api_key_store,
+)
 from core.lightweight_api import (
     extract_video,
     open_stream_proxy,
@@ -139,24 +145,144 @@ class TelegramBotService:
             data["reply_markup"] = json.dumps(reply_markup)
         return self._api_call("sendVideo", data=data, timeout=60)
 
+    def _is_admin(self, chat_id: int | str, from_user: dict | None = None) -> bool:
+        admin_ids_str = os.getenv("TELEGRAM_ADMIN_IDS", "").strip()
+        if not admin_ids_str:
+            return True
+        allowed = {item.strip() for item in admin_ids_str.split(",") if item.strip()}
+        user_id = str(from_user.get("id") if from_user else "").strip()
+        return str(chat_id) in allowed or (user_id != "" and user_id in allowed)
+
     def handle_message(self, message: dict) -> None:
         chat_id = message.get("chat", {}).get("id")
+        from_user = message.get("from") or {}
         text = str(message.get("text") or message.get("caption") or "").strip()
         message_id = message.get("message_id")
         if not chat_id:
             return
 
-        if text in ("/start", "/help"):
-            welcome = (
-                "👋 <b>Chào mừng bạn đến với Video Downloader Bot!</b>\n\n"
-                "🚀 Tôi có thể giúp bạn tải video <b>không logo / watermark</b> từ:\n"
-                " • <b>TikTok & TikTok Shop</b>\n"
-                " • <b>Facebook Reels & Video</b>\n"
-                " • <b>YouTube Shorts & Videos</b>\n"
-                " • <b>Douyin (Tiktok Trung Quốc)</b>\n\n"
-                "👉 <b>Cách dùng:</b> Chỉ cần sao chép và gửi trực tiếp link video vào đây!"
+        is_admin = self._is_admin(chat_id, from_user)
+
+        # Lệnh tra cứu ID chat Telegram
+        if text in ("/myid", "/id"):
+            user_id = from_user.get("id") or "N/A"
+            username = f"@{from_user.get('username')}" if from_user.get("username") else "N/A"
+            resp = (
+                f"🆔 <b>Thông tin Telegram của bạn:</b>\n\n"
+                f"• <b>Chat ID:</b> <code>{chat_id}</code>\n"
+                f"• <b>User ID:</b> <code>{user_id}</code>\n"
+                f"• <b>Username:</b> {username}\n"
+                f"• <b>Quyền Quản Trị:</b> {'✅ Admin' if is_admin else '👤 Người Dùng'}\n\n"
+                f"<i>(Để đặt bạn làm Admin độc quyền, thêm <code>TELEGRAM_ADMIN_IDS={chat_id}</code> vào file .env)</i>"
             )
-            self.send_message(chat_id, welcome, reply_to_message_id=message_id)
+            self.send_message(chat_id, resp, reply_to_message_id=message_id)
+            return
+
+        # Lệnh hướng dẫn
+        if text in ("/start", "/help"):
+            welcome = [
+                "👋 <b>Chào mừng bạn đến với Video Downloader Bot!</b>\n",
+                "🚀 Tôi có thể giúp bạn tải video <b>không logo / watermark</b> từ:",
+                " • <b>TikTok & TikTok Shop</b>",
+                " • <b>Facebook Reels & Video</b>",
+                " • <b>YouTube Shorts & Videos</b>",
+                " • <b>Douyin (Tiktok Trung Quốc)</b>\n",
+                "👉 <b>Cách dùng:</b> Chỉ cần sao chép và gửi trực tiếp link video vào đây!",
+            ]
+            if is_admin:
+                welcome.extend([
+                    "\n🔑 <b>LỆNH QUẢN TRỊ CẤP KHÓA (API KEY):</b>",
+                    "• <code>/genkey &lt;client_id&gt; [ngày_hạn] [mô_tả]</code>: Tạo API Key mới",
+                    '  <i>Ví dụ: <code>/genkey partner_app 30 "Tool reup"</code></i>',
+                    "• <code>/listkeys</code>: Xem danh sách API key đang hoạt động",
+                    "• <code>/revokekey &lt;key_id&gt;</code>: Thu hồi / Xóa API key",
+                    "• <code>/myid</code>: Xem Chat ID Telegram của bạn",
+                ])
+            self.send_message(chat_id, "\n".join(welcome), reply_to_message_id=message_id)
+            return
+
+        # Lệnh cấp API Key: /genkey hoặc /getkey
+        if text.startswith(("/genkey", "/getkey")):
+            if not is_admin:
+                self.send_message(
+                    chat_id,
+                    "⛔ Bạn không có quyền cấp API Key. Vui lòng liên hệ quản trị viên.",
+                    reply_to_message_id=message_id,
+                )
+                return
+            parts = text.split()
+            client_id = parts[1].strip() if len(parts) > 1 else f"user_{from_user.get('id') or chat_id}"
+            days = None
+            if len(parts) > 2 and parts[2].strip().isdigit():
+                days = int(parts[2].strip())
+            desc = " ".join(parts[3:]).strip() if len(parts) > 3 else (f"Created via Telegram by {from_user.get('username') or chat_id}")
+
+            try:
+                result = dynamic_api_key_store.issue(
+                    client_id=client_id,
+                    description=desc,
+                    expires_in_days=days,
+                )
+                exp_text = result.get("expires_at") or "Vĩnh viễn (Không hết hạn)"
+                resp = (
+                    "🎉 <b>CẤP API KEY THÀNH CÔNG!</b>\n\n"
+                    f"• <b>Client ID:</b> <code>{html.escape(result.get('client_id', ''))}</code>\n"
+                    f"• <b>Key ID:</b> <code>{html.escape(result.get('key_id', ''))}</code>\n"
+                    f"• <b>Hạn Sử Dụng:</b> {exp_text}\n"
+                    f"• <b>Mô Tả:</b> {html.escape(result.get('description', ''))}\n\n"
+                    f"🔑 <b>API KEY (Bảo mật - Chỉ hiện 1 lần):</b>\n"
+                    f"<code>{html.escape(result.get('api_key', ''))}</code>\n\n"
+                    "👉 <b>Cách Dùng:</b> Gửi kèm trong Header khi gọi API:\n"
+                    f"<code>X-API-Key: {html.escape(result.get('api_key', ''))}</code>"
+                )
+                self.send_message(chat_id, resp, reply_to_message_id=message_id)
+            except ApiKeyCapacityError as exc:
+                self.send_message(chat_id, f"⚠️ Lỗi: {html.escape(str(exc))}", reply_to_message_id=message_id)
+            except (ApiKeyStoreDisabledError, ApiKeyStoreError) as exc:
+                self.send_message(chat_id, f"❌ Lỗi hệ thống kho key: {html.escape(str(exc))}", reply_to_message_id=message_id)
+            return
+
+        # Lệnh liệt kê danh sách API Key: /listkeys
+        if text in ("/listkeys", "/keys"):
+            if not is_admin:
+                self.send_message(chat_id, "⛔ Bạn không có quyền xem danh sách API Key.", reply_to_message_id=message_id)
+                return
+            try:
+                keys = dynamic_api_key_store.list_keys(include_inactive=False)
+                if not keys:
+                    self.send_message(chat_id, "📭 Hiện tại chưa có API key nào đang hoạt động.", reply_to_message_id=message_id)
+                    return
+                lines = [f"📋 <b>DANH SÁCH API KEY HOẠT ĐỘNG ({len(keys)} keys):</b>\n"]
+                for k in keys[:25]:
+                    lines.append(
+                        f"• <b>ID:</b> <code>{k.get('key_id')}</code> | <b>Client:</b> <code>{k.get('client_id')}</code>\n"
+                        f"  Tiền tố: <code>{k.get('key_prefix')}...</code> | Hạn: {k.get('expires_at') or 'Vĩnh viễn'}"
+                    )
+                if len(keys) > 25:
+                    lines.append(f"\n<i>...và còn {len(keys) - 25} keys khác.</i>")
+                self.send_message(chat_id, "\n".join(lines), reply_to_message_id=message_id)
+            except Exception as exc:
+                self.send_message(chat_id, f"❌ Không thể đọc danh sách key: {html.escape(str(exc))}", reply_to_message_id=message_id)
+            return
+
+        # Lệnh thu hồi API Key: /revokekey <key_id>
+        if text.startswith(("/revokekey", "/delkey")):
+            if not is_admin:
+                self.send_message(chat_id, "⛔ Bạn không có quyền thu hồi API Key.", reply_to_message_id=message_id)
+                return
+            parts = text.split()
+            if len(parts) < 2:
+                self.send_message(chat_id, "⚠️ Cú pháp: <code>/revokekey &lt;key_id&gt;</code>", reply_to_message_id=message_id)
+                return
+            target_key_id = parts[1].strip()
+            try:
+                revoked = dynamic_api_key_store.revoke(target_key_id)
+                if revoked:
+                    self.send_message(chat_id, f"✅ Đã thu hồi thành công API key: <code>{html.escape(target_key_id)}</code>", reply_to_message_id=message_id)
+                else:
+                    self.send_message(chat_id, f"⚠️ Không tìm thấy hoặc key <code>{html.escape(target_key_id)}</code> đã bị thu hồi trước đó.", reply_to_message_id=message_id)
+            except Exception as exc:
+                self.send_message(chat_id, f"❌ Lỗi khi thu hồi key: {html.escape(str(exc))}", reply_to_message_id=message_id)
             return
 
         urls = URL_REGEX.findall(text)

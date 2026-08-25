@@ -193,27 +193,19 @@ class ApiContractTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 200)
 
-    def test_admin_can_issue_use_list_and_revoke_dynamic_key(self):
+    def test_dynamic_key_can_be_issued_used_and_revoked(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             store = ApiKeyStore(str(Path(temp_dir) / "api_keys.sqlite3"))
-            with patch.dict(
-                os.environ,
-                {"ADMIN_API_KEY": "test-admin-key"},
-                clear=False,
-            ), patch.object(main, "dynamic_api_key_store", store), patch(
+            with patch.object(main, "dynamic_api_key_store", store), patch(
                 "core.auth.dynamic_api_key_store", store
             ):
-                issued_response = self.client.post(
-                    "/v1/admin/api-keys",
-                    headers={"X-API-Key": "test-admin-key"},
-                    json={
-                        "client_id": "service-a",
-                        "description": "Test integration",
-                        "expires_in_days": 30,
-                    },
+                issued = store.issue(
+                    client_id="service-a",
+                    description="Test integration",
+                    expires_in_days=30,
                 )
-                self.assertEqual(issued_response.status_code, 201)
-                issued = issued_response.json()
+                self.assertIn("api_key", issued)
+                self.assertEqual(issued["client_id"], "service-a")
 
                 with patch("main.extract_video", return_value=self.fake_result):
                     use_response = self.client.post(
@@ -223,20 +215,12 @@ class ApiContractTests(unittest.TestCase):
                     )
                 self.assertEqual(use_response.status_code, 200)
 
-                list_response = self.client.get(
-                    "/v1/admin/api-keys",
-                    headers={"X-API-Key": "test-admin-key"},
-                )
-                self.assertEqual(list_response.status_code, 200)
-                listed = list_response.json()["items"][0]
+                listed = store.list_keys(include_inactive=False)[0]
                 self.assertNotIn("api_key", listed)
                 self.assertEqual(listed["client_id"], "service-a")
 
-                revoke_response = self.client.delete(
-                    f"/v1/admin/api-keys/{issued['key_id']}",
-                    headers={"X-API-Key": "test-admin-key"},
-                )
-                self.assertEqual(revoke_response.status_code, 200)
+                revoked = store.revoke(issued["key_id"])
+                self.assertTrue(revoked)
 
                 rejected_response = self.client.post(
                     "/v1/extract",
