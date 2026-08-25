@@ -15,13 +15,8 @@ from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
-from core.api_key_store import (
-    ApiKeyCapacityError,
-    ApiKeyStoreDisabledError,
-    ApiKeyStoreError,
-    dynamic_api_key_store,
-)
-from core.auth import require_admin_api_key, require_api_key
+from core.api_key_store import dynamic_api_key_store
+from core.auth import require_api_key
 from core.lightweight_api import (
     DownloadTooLargeError,
     ExtractError,
@@ -38,7 +33,6 @@ from core.lightweight_api import (
     release_stream_slot,
 )
 from core.models import (
-    ApiKeyCreateRequest,
     BatchDownloadRequest,
     ChannelRequest,
     ExtractRequest,
