@@ -10,9 +10,9 @@ echo " 🚀 BẮT ĐẦU TRIỂN KHAI VIDEO DOWNLOADER SERVICE TRÊN VPS"
 echo "========================================================="
 
 # 1. Cập nhật hệ thống và cài đặt công cụ cần thiết
-echo "[1/5] Đang cập nhật gói hệ thống & cài ffmpeg, curl, git, python3-pip..."
+echo "[1/5] Đang cập nhật gói hệ thống & cài curl, git, python3-pip..."
 sudo apt-get update -y
-sudo apt-get install -y ffmpeg curl git python3 python3-pip python3-venv
+sudo apt-get install -y curl git python3 python3-pip python3-venv
 
 # 2. Tạo file cấu hình .env nếu chưa có
 if [ ! -f ".env" ]; then

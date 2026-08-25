@@ -257,16 +257,15 @@ EXTRACT_CACHE_MAX_ITEMS=512
 PUBLIC_RATE_LIMIT_PER_MINUTE=60
 ```
 
-### Chạy chế độ Lite
-
-Chế độ Lite chỉ chạy FastAPI + provider TikTok + yt-dlp fallback và không cài FFmpeg:
-
+### Chạy với Docker Compose
+ 
+Hệ thống sử dụng `Dockerfile` siêu nhẹ (Zero FFmpeg, ~120MB) và khởi chạy hoàn toàn tự động qua `docker-compose.yml`:
+ 
 ```bash
-docker compose -f docker-compose.lite.yml up -d --build
+docker compose up -d --build
 ```
-
-Production dùng `docker-compose.yml` với đúng một process API. Token stream, cache và rate
-limit đều nằm trong RAM; restart container sẽ làm các token đang còn TTL mất hiệu lực.
+ 
+Production sử dụng `docker-compose.yml` với Cloudflare Tunnel, cơ chế bảo vệ phân quyền non-root user và read-only rootfs an toàn tối đa. Token stream, cache và rate limit đều nằm trong RAM.
 
 ---
 

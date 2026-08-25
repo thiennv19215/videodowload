@@ -25,7 +25,12 @@ from urllib.request import Request, build_opener
 
 import yt_dlp
 
-from core.http_download import DownloadTooLargeError, max_download_bytes
+class DownloadTooLargeError(RuntimeError):
+    pass
+
+
+def max_download_bytes() -> int:
+    return max(1, int(os.getenv("MAX_DOWNLOAD_MB", "500"))) * 1024 * 1024
 from core.link_providers import LinkProviderError, default_link_providers
 from core.security import (
     PublicNetworkRedirectHandler,

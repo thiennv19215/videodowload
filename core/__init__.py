@@ -1,10 +1,15 @@
-from .models import DownloadResult, DownloadRequest, ChannelVideosRequest, BatchDownloadRequest
-from .base import BaseDownloader
+from .models import (
+    BatchDownloadRequest,
+    ChannelRequest,
+    ExtractRequest,
+    ExtractResponse,
+    PlatformExtractRequest,
+)
 
 __all__ = [
-    "DownloadResult",
-    "DownloadRequest",
-    "ChannelVideosRequest",
     "BatchDownloadRequest",
-    "BaseDownloader",
+    "ChannelRequest",
+    "ExtractRequest",
+    "ExtractResponse",
+    "PlatformExtractRequest",
 ]
