@@ -16,6 +16,7 @@ from core.service import (
     extract_coordinator,
     extract_runtime_snapshot,
     extract_video,
+    invalidate_video_extract,
 )
 from core.stream import (
     DownloadTooLargeError,
@@ -32,7 +33,7 @@ from core.stream import (
     token_store,
 )
 
-__all__ = [
+__all__ = [  # noqa: RUF022 - exports are grouped by subsystem for compatibility.
     # Helpers
     "time",
     "build_opener",
@@ -57,6 +58,7 @@ __all__ = [
     "extract_coordinator",
     "_extract_raw",
     "extract_video",
+    "invalidate_video_extract",
     "extract_channel",
     "extract_batch",
     "extract_runtime_snapshot",

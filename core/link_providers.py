@@ -17,11 +17,11 @@ from core.providers import (
 
 __all__ = [
     "BaseLinkProvider",
+    "DouyinLinkProvider",
+    "FacebookLinkProvider",
     "LinkProviderError",
     "LinkProviderRegistry",
     "SssTikLinkProvider",
-    "DouyinLinkProvider",
-    "FacebookLinkProvider",
     "YouTubeLinkProvider",
     "YtDlpLinkProvider",
     "default_link_providers",

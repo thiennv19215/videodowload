@@ -2,8 +2,6 @@ import os
 import re
 import uuid
 from pathlib import Path
-from typing import Optional
-
 
 _SAFE_STEM_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 
@@ -17,7 +15,7 @@ def build_output_path(
     dest_dir: str,
     *,
     default_stem: str,
-    custom_filename: Optional[str] = None,
+    custom_filename: str | None = None,
 ) -> str:
     """Create a unique MP4 path that cannot escape the destination directory."""
     root = Path(dest_dir).expanduser().resolve()

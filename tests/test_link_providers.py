@@ -1,6 +1,5 @@
-import json
-import time
 import unittest
+from concurrent.futures import Future
 from unittest.mock import Mock, patch
 
 from core.link_providers import (
@@ -31,18 +30,6 @@ class FakeProvider(BaseLinkProvider):
         return dict(self.result or {})
 
 
-class DelayedProvider(FakeProvider):
-    parallel_group = "test-race"
-
-    def __init__(self, *args, delay: float, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.delay = delay
-
-    def extract(self, url: str) -> dict:
-        time.sleep(self.delay)
-        return super().extract(url)
-
-
 class LinkProviderRegistryTests(unittest.TestCase):
     def test_ssstik_maps_html_to_tiktok_metadata_and_formats(self):
         response = Mock()
@@ -65,6 +52,42 @@ class LinkProviderRegistryTests(unittest.TestCase):
         self.assertEqual(result["caption"], "Caption #demo @friend")
         self.assertEqual(result["_user"]["username"], "creator")
         self.assertEqual(result["formats"][0]["url"], "https://tikcdn.io/video.mp4")
+
+    def test_ssstik_resolves_short_url_for_author_metadata(self):
+        redirect_response = Mock()
+        redirect_response.geturl.return_value = (
+            "https://www.tiktok.com/@nguyenthien/video/7597879142901697799"
+        )
+        redirect_response.__enter__ = Mock(return_value=redirect_response)
+        redirect_response.__exit__ = Mock(return_value=False)
+
+        provider_response = Mock()
+        provider_response.read.return_value = b'''<html><h2>Nguyen Thien</h2><p class="maintext">Caption</p><a href="https://tikcdn.io/video.mp4" class="download_link">Download</a></html>'''
+        provider_response.__enter__ = Mock(return_value=provider_response)
+        provider_response.__exit__ = Mock(return_value=False)
+
+        redirect_opener = Mock()
+        redirect_opener.open.return_value = redirect_response
+        provider_opener = Mock()
+        provider_opener.open.return_value = provider_response
+
+        with patch(
+            "core.providers.tiktok.validate_public_http_url",
+            side_effect=lambda value, **_: value,
+        ), patch(
+            "core.providers.tiktok.build_opener",
+            side_effect=[redirect_opener, provider_opener],
+        ):
+            result = SssTikLinkProvider().extract("https://vt.tiktok.com/example")
+
+        self.assertEqual(result["uploader"], "Nguyen Thien")
+        self.assertEqual(result["uploader_id"], "nguyenthien")
+        self.assertEqual(result["_user"]["id"], "nguyenthien")
+        self.assertEqual(result["_user"]["username"], "nguyenthien")
+        self.assertEqual(
+            result["webpage_url"],
+            "https://www.tiktok.com/@nguyenthien/video/7597879142901697799",
+        )
 
 
     def test_uses_platform_provider_before_generic_fallback(self):
@@ -98,26 +121,34 @@ class LinkProviderRegistryTests(unittest.TestCase):
         self.assertEqual(len(generic.calls), 1)
 
     def test_parallel_provider_group_returns_first_success(self):
-        slow = DelayedProvider(
+        slow = FakeProvider(
             "slow",
             True,
             {"formats": [{"url": "https://cdn.example.com/slow.mp4"}]},
-            delay=0.3,
         )
-        fast = DelayedProvider(
+        fast = FakeProvider(
             "fast",
             True,
             {"formats": [{"url": "https://cdn.example.com/fast.mp4"}]},
-            delay=0.01,
         )
+        slow.parallel_group = "test-race"
+        fast.parallel_group = "test-race"
         registry = LinkProviderRegistry([slow, fast])
 
-        started = time.monotonic()
-        result = registry.extract("https://www.tiktok.com/@demo/video/123")
-        elapsed = time.monotonic() - started
+        slow_future = Future()
+        fast_future = Future()
+        fast_future.set_result({"formats": [{"url": "https://cdn.example.com/fast.mp4"}]})
+        with patch(
+            "core.providers.registry._provider_executor.submit",
+            side_effect=[slow_future, fast_future],
+        ), patch(
+            "core.providers.registry.as_completed",
+            return_value=iter([fast_future]),
+        ):
+            result = registry.extract("https://www.tiktok.com/@demo/video/123")
 
         self.assertEqual(result["_link_provider"], "fast")
+        self.assertTrue(slow_future.cancelled())
 
 if __name__ == "__main__":
     unittest.main()
-

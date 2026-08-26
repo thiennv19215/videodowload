@@ -1,9 +1,10 @@
 import base64
+import binascii
 import html
 import logging
 import os
 import re
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlparse
 from urllib.request import Request, build_opener
 
 from core.providers.base import BaseProvider, ProviderError
@@ -33,12 +34,35 @@ class TikTokProvider(BaseProvider):
         without_tags = re.sub(r"<[^>]+>", " ", value or "")
         return re.sub(r"\s+", " ", html.unescape(without_tags)).strip()
 
+    @staticmethod
+    def _resolve_short_url(url: str) -> str:
+        """Resolve TikTok share links so author metadata can use the canonical username."""
+        host = (urlparse(url).hostname or "").lower().rstrip(".")
+        if host not in {"vt.tiktok.com", "vm.tiktok.com"}:
+            return url
+        request = Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
+            },
+        )
+        try:
+            opener = build_opener(PublicNetworkRedirectHandler())
+            with opener.open(request, timeout=5) as response:
+                resolved = validate_public_http_url(response.geturl(), resolve_dns=False)
+            if url_matches_hosts(resolved, TIKTOK_HOSTS):
+                return resolved
+        except Exception as exc:  # noqa: BLE001 - metadata enrichment must not block extraction.
+            logger.debug("Không resolve được link TikTok rút gọn: %s", exc)
+        return url
+
     def extract(self, url: str) -> dict:
+        canonical_url = self._resolve_short_url(url)
         endpoint = os.getenv("TIKTOK_SSSTIK_API_URL", "https://ssstik.io/abc?url=dl").strip()
         endpoint = validate_public_http_url(endpoint, resolve_dns=True)
         request = Request(
             endpoint,
-            data=urlencode({"id": url, "locale": "en", "tt": "0"}).encode("utf-8"),
+            data=urlencode({"id": canonical_url, "locale": "en", "tt": "0"}).encode("utf-8"),
             headers={
                 "Accept": "text/html,application/xhtml+xml",
                 "Content-Type": "application/x-www-form-urlencoded",
@@ -111,14 +135,20 @@ class TikTokProvider(BaseProvider):
                     decoded = base64.b64decode(encoded_part).decode("utf-8", errors="ignore")
                     if decoded.startswith(("http://", "https://")):
                         avatar_url = decoded
-                except Exception:
-                    pass
+                except (binascii.Error, UnicodeDecodeError):
+                    logger.debug("Không giải mã được avatar TikTok từ SSSTik")
 
         author_match = re.search(
             r'<div[^>]*class="pure-u-18-24"[^>]*>.*?<h2[^>]*>(.*?)</h2>',
             body,
             flags=re.IGNORECASE | re.DOTALL,
         )
+        if not author_match:
+            author_match = re.search(
+                r'<h2[^>]*>(.*?)</h2>',
+                body,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
         display_name = self._plain_text(author_match.group(1)) if author_match else ""
 
         thumbnail_url = None
@@ -139,10 +169,10 @@ class TikTokProvider(BaseProvider):
                     decoded = base64.b64decode(encoded_part).decode("utf-8", errors="ignore")
                     if decoded.startswith(("http://", "https://")):
                         thumbnail_url = decoded
-                except Exception:
-                    pass
+                except (binascii.Error, UnicodeDecodeError):
+                    logger.debug("Không giải mã được thumbnail TikTok từ SSSTik")
 
-        user_match = re.search(r"tiktok\.com/@([a-zA-Z0-9_.-]+)", url)
+        user_match = re.search(r"tiktok\.com/@([a-zA-Z0-9_.-]+)", canonical_url)
         username = user_match.group(1) if user_match else ""
 
         video_id = ""
@@ -169,10 +199,10 @@ class TikTokProvider(BaseProvider):
             "channel": display_name or username,
             "channel_id": username,
             "channel_url": f"https://www.tiktok.com/@{username}" if username else None,
-            "webpage_url": url,
+            "webpage_url": canonical_url,
             "formats": formats,
             "_user": {
-                "id": video_id,
+                "id": username,
                 "username": username,
                 "display_name": display_name or username,
                 "avatar_url": avatar_url,
@@ -185,7 +215,7 @@ class TikTokProvider(BaseProvider):
         return self.can_handle(url)
 
     def extract_channel(self, url: str, limit: int = 30) -> dict | None:
-        import yt_dlp
+        import yt_dlp  # type: ignore[import-untyped]
         options = {
             "quiet": True,
             "no_warnings": True,
@@ -201,7 +231,7 @@ class TikTokProvider(BaseProvider):
                 if isinstance(info, dict):
                     info["_link_provider"] = self.name
                     return info
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - channel extraction falls back to generic.
             logger.warning("TikTok channel extraction error: %s", exc)
             return None
         return None

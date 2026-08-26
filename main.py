@@ -38,10 +38,13 @@ from core.models import (
     ExtractRequest,
     ExtractResponse,
     PlatformExtractRequest,
+    PublicChannelRequest,
 )
 from core.rate_limit import (
     RateLimitUnavailableError,
+    backend_batch_limiter,
     public_api_limiter,
+    public_batch_limiter,
     public_stream_limiter,
 )
 from core.security import detect_video_platform, resolve_client_ip
@@ -287,6 +290,33 @@ def extract_by_platform(
     include_in_schema=False,
 )
 def extract_batch_videos(req: BatchDownloadRequest, request: Request):
+    unique_url_count = len(dict.fromkeys(req.urls))
+    if request.url.path == "/api/batch":
+        peer_host = request.client.host if request.client else "unknown"
+        rate_key = resolve_client_ip(
+            peer_host,
+            cf_connecting_ip=request.headers.get("CF-Connecting-IP", ""),
+            x_forwarded_for=request.headers.get("X-Forwarded-For", ""),
+        )
+        limiter = public_batch_limiter
+        detail = "Bạn đã vượt quá quota URL batch public"
+    else:
+        rate_key = getattr(request.state, "api_client_id", "unknown")
+        limiter = backend_batch_limiter
+        detail = "Backend đã vượt quá quota URL batch"
+    try:
+        allowed, _remaining, retry_after = limiter.check(
+            rate_key,
+            cost=unique_url_count,
+        )
+    except RateLimitUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=detail,
+            headers={"Retry-After": str(retry_after)},
+        )
     try:
         return extract_batch(
             req.urls,
@@ -337,6 +367,20 @@ def stream_resolved_format(
 
 
 @app.post("/api/channel", tags=["Channel"], summary="Lấy danh sách video từ Profile/Channel")
+def list_public_channel_items(req: PublicChannelRequest):
+    try:
+        return extract_channel(req.url, req.limit)
+    except ExtractError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+                "detail": exc.detail,
+            },
+        ) from exc
+
+
 @app.post(
     "/v1/channel",
     tags=["Channel"],

@@ -176,7 +176,7 @@ class TelegramBotService:
     def _is_admin(self, chat_id: int | str, from_user: dict | None = None) -> bool:
         admin_ids_str = os.getenv("TELEGRAM_ADMIN_IDS", "").strip()
         if not admin_ids_str:
-            return True
+            return False
         allowed = {item.strip() for item in admin_ids_str.split(",") if item.strip()}
         user_id = str(from_user.get("id") if from_user else "").strip()
         return str(chat_id) in allowed or (user_id != "" and user_id in allowed)
@@ -221,7 +221,10 @@ class TelegramBotService:
         """Xử lý sự kiện khi người dùng bấm vào các nút trong Menu Inline."""
         query_id = callback_query.get("id")
         from_user = callback_query.get("from") or {}
-        chat_id = callback_query.get("message", {}).get("chat", {}).get("id") or from_user.get("id")
+        raw_chat_id = callback_query.get("message", {}).get("chat", {}).get("id") or from_user.get("id")
+        if not isinstance(raw_chat_id, (int, str)):
+            return
+        chat_id: int | str = raw_chat_id
         data = str(callback_query.get("data") or "").strip()
 
         self._api_call("answerCallbackQuery", data={"callback_query_id": query_id})
@@ -272,7 +275,7 @@ class TelegramBotService:
                     f"<code>X-API-Key: {html.escape(result.get('api_key', ''))}</code>"
                 )
                 self.send_message(chat_id, resp, reply_markup=self.get_main_menu_keyboard(is_admin))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Telegram boundary reports errors to the admin.
                 self.send_message(chat_id, f"❌ Lỗi cấp key: {html.escape(str(exc))}")
             return
 
@@ -294,7 +297,7 @@ class TelegramBotService:
                 if len(keys) > 15:
                     lines.append(f"\n<i>...và còn {len(keys) - 15} keys khác.</i>")
                 self.send_message(chat_id, "\n".join(lines), reply_markup=self.get_main_menu_keyboard(is_admin))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Telegram boundary reports errors to the admin.
                 self.send_message(chat_id, f"❌ Lỗi: {html.escape(str(exc))}")
             return
 
@@ -404,7 +407,7 @@ class TelegramBotService:
                 if len(keys) > 25:
                     lines.append(f"\n<i>...và còn {len(keys) - 25} keys khác.</i>")
                 self.send_message(chat_id, "\n".join(lines), reply_to_message_id=message_id)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Telegram boundary reports errors to the admin.
                 self.send_message(chat_id, f"❌ Không thể đọc danh sách key: {html.escape(str(exc))}", reply_to_message_id=message_id)
             return
 
@@ -424,7 +427,7 @@ class TelegramBotService:
                     self.send_message(chat_id, f"✅ Đã thu hồi thành công API key: <code>{html.escape(target_key_id)}</code>", reply_to_message_id=message_id)
                 else:
                     self.send_message(chat_id, f"⚠️ Không tìm thấy hoặc key <code>{html.escape(target_key_id)}</code> đã bị thu hồi trước đó.", reply_to_message_id=message_id)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Telegram boundary reports errors to the admin.
                 self.send_message(chat_id, f"❌ Lỗi khi thu hồi key: {html.escape(str(exc))}", reply_to_message_id=message_id)
             return
 
@@ -452,87 +455,80 @@ class TelegramBotService:
             metadata = extract_video(target_url, base_url=base_url, stream_path="/v1/stream")
             platform = str(metadata.get("platform") or "video").upper()
             title = html.escape(str(metadata.get("title") or "Video"))
-            author = html.escape(str(metadata.get("uploader") or metadata.get("author") or "Creator"))
+            raw_user = metadata.get("user")
+            user: dict[str, Any] = {}
+            if isinstance(raw_user, dict):
+                user = {str(key): value for key, value in raw_user.items()}
+            author_name = str(
+                user.get("display_name")
+                or metadata.get("author")
+                or metadata.get("uploader")
+                or ""
+            ).strip()
+            author_username = str(
+                user.get("username")
+                or metadata.get("author_username")
+                or ""
+            ).strip().lstrip("@")
+            if author_name and author_username and author_name.lstrip("@").casefold() != author_username.casefold():
+                author_label = f"{author_name} (@{author_username})"
+            elif author_name:
+                author_label = author_name
+            elif author_username:
+                author_label = f"@{author_username}"
+            else:
+                author_label = "Không rõ"
+            author = html.escape(author_label)
             duration = int(metadata.get("duration") or 0)
             download_url = metadata.get("download_url") or metadata.get("stream_url")
 
-            caption = (
-                f"🎬 <b>{title}</b>\n\n"
-                f"👤 <b>Tác giả:</b> {author}\n"
-                f"🌐 <b>Nền tảng:</b> {platform}\n"
-                f"⏱ <b>Thời lượng:</b> {duration}s\n"
-            )
+            caption_lines = [
+                (
+                    f"🎬 <b>{title}</b>\n\n"
+                    f"👤 <b>Tác giả:</b> {author}\n"
+                    f"🌐 <b>Nền tảng:</b> {platform}"
+                )
+            ]
+            if duration > 0:
+                caption_lines.append(f"⏱ <b>Thời lượng:</b> {duration}s")
+            caption = "\n".join(caption_lines)
 
-            keyboard = None
-            if download_url:
-                keyboard = {
-                    "inline_keyboard": [
-                        [{"text": "⬇️ Tải file trực tiếp (High Speed)", "url": download_url}],
-                    ]
-                }
+            # Luồng Telegram chỉ upload file video; không gửi URL hoặc link fallback.
+            if not download_url:
+                raise ValueError("Không tìm thấy stream video để gửi lên Telegram")
 
-            # Thử gửi video qua link trực tiếp trước
-            self.send_chat_action(chat_id, "upload_video")
-            sent = False
-            if download_url:
-                res = self.send_video_url(
+            from urllib.parse import parse_qs, urlparse
+
+            token = (parse_qs(urlparse(download_url).query).get("t") or [None])[0]
+            if not token:
+                raise ValueError("Link video không chứa token stream hợp lệ")
+
+            upstream, _status_code, stream_headers = open_stream_proxy(token)
+            try:
+                upload_limit = _telegram_upload_limit_bytes()
+                content_length = int(stream_headers.get("Content-Length", 0) or 0)
+                if content_length > upload_limit:
+                    raise ValueError("Video vượt quá giới hạn upload Telegram")
+
+                streamed = iter_stream_proxy(upstream)
+                try:
+                    video_bytes = _collect_stream_bytes(streamed, upload_limit)
+                finally:
+                    streamed.close()
+
+                res = self.send_video_file(
                     chat_id,
-                    video_url=download_url,
+                    video_bytes=video_bytes,
+                    filename=f"{metadata.get('video_id', 'video')}.mp4",
                     caption=caption,
                     duration=duration,
                     reply_to_message_id=message_id,
-                    reply_markup=keyboard,
                 )
-                if res and res.get("ok"):
-                    sent = True
-
-            # Nếu send_video_url không được (Telegram không tự fetch CDN), stream qua proxy và upload file
-            if not sent and download_url:
-                try:
-                    from urllib.parse import parse_qs, urlparse
-                    token = (parse_qs(urlparse(download_url).query).get("t") or [None])[0]
-                    if token:
-                        upstream, _status_code, stream_headers = open_stream_proxy(token)
-                        try:
-                            upload_limit = _telegram_upload_limit_bytes()
-                            content_length = int(stream_headers.get("Content-Length", 0) or 0)
-                            # Telegram Bot API cho phép upload video lên tới 50MB.
-                            # Vẫn kiểm tra số byte thực đọc vì upstream có thể khai báo sai.
-                            if content_length <= upload_limit:
-                                streamed = iter_stream_proxy(upstream)
-                                try:
-                                    video_bytes = _collect_stream_bytes(streamed, upload_limit)
-                                finally:
-                                    streamed.close()
-                                res = self.send_video_file(
-                                    chat_id,
-                                    video_bytes=video_bytes,
-                                    filename=f"{metadata.get('video_id', 'video')}.mp4",
-                                    caption=caption,
-                                    duration=duration,
-                                    reply_to_message_id=message_id,
-                                )
-                                if res and res.get("ok"):
-                                    sent = True
-                        finally:
-                            upstream.close()
-                except Exception as stream_exc:  # noqa: BLE001 - fallback failure is reported to the user.
-                    logger.warning(f"Lỗi stream proxy upload cho Telegram: {stream_exc}")
-
-            # Nếu file quá lớn hoặc không gửi được qua telegram, gửi thông tin kèm link tải tốc độ cao
-            if not sent:
-                info_text = (
-                    f"🎬 <b>{title}</b>\n\n"
-                    f"👤 <b>Tác giả:</b> {author}\n"
-                    f"🌐 <b>Nền tảng:</b> {platform}\n"
-                    f"📦 <i>Video đã sẵn sàng, bạn có thể tải về bằng link bên dưới:</i>"
-                )
-                self.send_message(
-                    chat_id,
-                    info_text,
-                    reply_to_message_id=message_id,
-                    reply_markup=keyboard,
-                )
+                if not res or not res.get("ok"):
+                    description = (res or {}).get("description") or "Telegram không nhận video"
+                    raise RuntimeError(description)
+            finally:
+                upstream.close()
 
             # Xoá tin nhắn trạng thái
             if status_msg_id:
@@ -598,8 +594,8 @@ class TelegramBotService:
             logger.info("[TelegramBot] Chế độ webhook đã bật; không khởi động long polling.")
             try:
                 self.setup_bot_commands()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[TelegramBot] Không thể đăng ký commands menu: %s", exc)
             return
         if self.mode != "polling":
             logger.error("[TelegramBot] TELEGRAM_MODE không hợp lệ: %s", self.mode)

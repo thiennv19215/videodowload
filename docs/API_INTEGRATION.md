@@ -1,81 +1,74 @@
-# Video Downloader API – Tài liệu Tích hợp Hệ thống (Standard API Contract)
+# Video Downloader API - Tài liệu tích hợp
 
-Tài liệu này hướng dẫn chi tiết cách tích hợp vào hệ thống Video Downloader Service thông qua các endpoint chuẩn hoá theo từng nền tảng (`/v1/{platform}/download`).
+Contract này khớp với FastAPI app phiên bản `2.0.0` trong `main.py`.
 
----
+## 1. Base URL và xác thực
 
-## 1. Tổng quan kiến trúc & Luồng hoạt động
+- Base URL production: `https://download.meohd.io.vn`
+- Swagger UI: `https://download.meohd.io.vn/docs`
+- OpenAPI schema: `https://download.meohd.io.vn/openapi.json`
+- Request body: `Content-Type: application/json`
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Client as Ứng dụng / Bot / Backend
-    participant API as Video Downloader API
-    participant CDN as Mạng xã hội / CDN Gốc
-
-    Client->>API: POST /v1/{platform}/download + X-API-Key { url }
-    API->>API: Phân tích link, tạo Token ngắn hạn (TTL 15m)
-    API-->>Client: Trả về Metadata + download_url + formats
-
-    Client->>API: GET /v1/stream?t=TOKEN (Kèm Range byte nếu cần)
-    API->>CDN: Mở Stream proxy trực tiếp
-    CDN-->>API: Stream chunks
-    API-->>Client: Stream video trực tiếp về Client (hỗ trợ tua/resume)
-```
-
----
-
-## 2. Base URL & Tài liệu tương tác
-
-- **Base URL**: `https://download.meohd.io.vn`
-- **Interactive Swagger UI**: [https://download.meohd.io.vn/docs](https://download.meohd.io.vn/docs)
-- **OpenAPI JSON Schema**: `https://download.meohd.io.vn/openapi.json`
-- **Content-Type**: `application/json`
-
-Mọi request `/v1/*` phải gửi một trong hai header sau, ngoại trừ URL `/v1/stream`
-đã có token ngắn hạn:
+Các route backend `/v1/download`, `/v1/extract`, `/v1/{platform}/*`, `/v1/channel`,
+`/v1/batch` và `/v1/batch-download` cần một trong hai header:
 
 ```http
 X-API-Key: <API_KEY>
 Authorization: Bearer <API_KEY>
 ```
 
-Key tích hợp có thể được cấp và thu hồi động qua nhóm endpoint `/v1/admin/api-keys`.
-Các endpoint quản trị này dùng `ADMIN_API_KEY` riêng; plaintext của key mới chỉ được trả
-một lần khi cấp.
+Các ngoại lệ:
 
----
+- `/v1/stream` dùng delivery token `t`, không dùng API key.
+- `/v1/telegram/webhook` dùng `X-Telegram-Bot-Api-Secret-Token`.
+- `/api/extract`, `/api/channel` và `/api/batch` là route public, bị rate limit theo IP.
 
-## 3. Danh sách Endpoints Chuẩn hoá theo Platform
+Phiên bản hiện tại không có endpoint HTTP quản trị API key. Backend key được
+cấu hình bằng `API_KEY`, `BACKEND_API_KEYS_JSON`, `BACKEND_API_KEYS` hoặc có sẵn trong
+SQLite tại `API_KEY_DB_PATH`.
 
-| Nền tảng | Endpoint Khuyên dùng | Mô tả |
-| :--- | :--- | :--- |
-| **TikTok** | `POST /v1/tiktok/download` | Lấy link tải video TikTok (No Watermark) |
-| **Facebook** | `POST /v1/facebook/download` | Lấy link tải Facebook Reels / Video |
-| **YouTube** | `POST /v1/youtube/download` | Lấy link tải YouTube Video / Shorts / Audio |
-| **Douyin** | `POST /v1/douyin/download` | Lấy link tải video Douyin không logo |
-| **Khác** | `POST /v1/generic/download` | Instagram, Threads, Twitter/X, Vimeo, v.v. |
-| **Tự nhận diện** | `POST /v1/download` | Tự động phân tích và nhận diện platform từ URL |
-| **Nhiều link** | `POST /v1/batch` | Bóc tách đồng thời tối đa 50 video |
-| **Kênh/Profile** | `POST /v1/channel` | Lấy danh sách video mới nhất từ Channel/User |
-| **Stream proxy** | `GET /v1/stream?t={token}` | Tải/Stream video trực tiếp qua proxy |
+## 2. Danh sách endpoint
 
----
+| Method | Endpoint | Auth | Mô tả |
+| :---: | :--- | :---: | :--- |
+| `POST` | `/v1/download`, `/v1/extract` | API key | Extract một URL, tự nhận diện platform |
+| `POST` | `/v1/{platform}/download`, `/v1/{platform}/extract` | API key | Extract và kiểm tra platform trên path |
+| `POST` | `/v1/batch`, `/v1/batch-download` | API key | Extract 1–50 URL |
+| `POST` | `/v1/channel` | API key | Liệt kê channel/profile/playlist |
+| `GET` | `/v1/stream?t={token}` | Token | Stream media, hỗ trợ Range |
+| `POST` | `/api/extract`, `/api/batch`, `/api/channel` | Public | Contract public tương ứng |
+| `GET` | `/api/stream?t={token}` | Token | Stream path được trả mặc định trong response |
 
-## 4. Chi tiết Request & Response
+`platform` trên path chỉ nhận `tiktok`, `facebook`, `youtube`, `douyin`, `generic`.
+Batch bị giới hạn theo số URL duy nhất mỗi phút qua `PUBLIC_BATCH_URLS_PER_MINUTE`
+hoặc `BACKEND_BATCH_URLS_PER_MINUTE`. `/api/channel` nhận tối đa 30 mục và
+`/v1/channel` nhận tối đa 1.000 mục.
 
-### 4.1. Lấy link tải video theo Platform (`POST /v1/{platform}/download`)
+## 3. Extract một video
 
-#### 📥 Request Body
-```json
-{
-  "url": "https://www.tiktok.com/@creator/video/1234567890"
-}
+### Request tự nhận diện
+
+```bash
+curl -X POST "https://download.meohd.io.vn/v1/extract" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
+  -d '{"url":"https://www.youtube.com/watch?v=VIDEO_ID"}'
 ```
 
+Body của `/v1/extract` và `/v1/download` chỉ có `url`. Field thừa, bao gồm `platform`,
+bị Pydantic từ chối với `422`.
 
-#### 🛡️ Cơ chế Validation Platform:
-Nếu gọi `/v1/tiktok/download` nhưng truyền URL của Facebook, hệ thống sẽ trả lỗi `422 Unprocessable Entity`:
+### Request theo platform
+
+```bash
+curl -X POST "https://download.meohd.io.vn/v1/tiktok/download" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
+  -d '{"url":"https://www.tiktok.com/@creator/video/1234567890"}'
+```
+
+Nếu URL không khớp platform trên path:
+
 ```json
 {
   "detail": {
@@ -87,199 +80,216 @@ Nếu gọi `/v1/tiktok/download` nhưng truyền URL của Facebook, hệ thố
 }
 ```
 
-#### 📤 Response Thành Công (`200 OK`)
+### Response `200`
+
 ```json
 {
-  "platform": "tiktok",
   "video_id": "1234567890",
   "webpage_url": "https://www.tiktok.com/@creator/video/1234567890",
   "title": "Tiêu đề video",
-  "caption": "Mô tả đầy đủ bài đăng #review",
-  "thumbnail": "https://p16-sign.tiktokcdn.com/cover.jpeg",
-  "duration": 30,
+  "caption": "Nội dung bài đăng #review",
+  "description": "Nội dung bài đăng #review",
+  "content": "Nội dung bài đăng #review",
+  "hashtags": ["#review"],
+  "mentions": [],
+  "tags": [],
   "user": {
-    "id": "7123456",
+    "id": "creator-id",
     "username": "creator",
-    "display_name": "Tên Hiển Thị",
-    "avatar_url": "https://p16-sign.tiktokcdn.com/avatar.jpeg",
-    "followers": 120000
+    "display_name": "Creator",
+    "avatar_url": "https://cdn.example/avatar.jpg",
+    "profile_url": "https://www.tiktok.com/@creator",
+    "bio": "",
+    "verified": null,
+    "followers": null,
+    "following": null,
+    "total_likes": null
   },
+  "thumbnail": "https://cdn.example/cover.jpg",
+  "duration": 30,
+  "published_at": null,
+  "source": "tiktok",
+  "platform": "tiktok",
+  "provider": "tiktok",
+  "author": "Creator",
+  "views": null,
   "engagement": {
-    "views": 500000,
-    "likes": 25000,
-    "comments": 450,
-    "shares": 1500
+    "views": null,
+    "likes": null,
+    "comments": null,
+    "shares": null,
+    "favorites": null,
+    "downloads": null
   },
-  "download_url": "https://download.meohd.io.vn/v1/stream?t=eyJhbGciOi...",
+  "download_url": "https://download.meohd.io.vn/api/stream?t=TOKEN",
+  "stream_url": "https://download.meohd.io.vn/api/stream?t=TOKEN",
   "formats": [
     {
-      "label": "1080p (HD No Watermark)",
+      "label": "No watermark",
       "type": "video",
       "ext": "mp4",
-      "filesize": 15728640,
-      "download_url": "https://download.meohd.io.vn/v1/stream?t=TOKEN_HD...",
+      "filesize": null,
+      "download_url": "https://download.meohd.io.vn/api/stream?t=TOKEN",
+      "stream_url": "https://download.meohd.io.vn/api/stream?t=TOKEN",
+      "format_id": "tiktok-1",
+      "height": null,
       "has_video": true,
-      "has_audio": true
-    },
-    {
-      "label": "Audio Only (MP3)",
-      "type": "audio",
-      "ext": "mp3",
-      "download_url": "https://download.meohd.io.vn/v1/stream?t=TOKEN_AUDIO...",
-      "has_video": false,
       "has_audio": true
     }
   ]
 }
 ```
 
----
+`provider` phản ánh provider thực sự thành công (`tiktok`, `douyin`, `facebook`, `youtube`
+hoặc `generic`). `source` là extractor key do provider/yt-dlp trả về. Các trường
+metadata không có ở upstream sẽ là chuỗi rỗng, mảng rỗng hoặc `null` tùy schema.
 
-### 4.2. Tải / Stream Video (`GET /v1/stream`)
+## 4. Stream media
 
-Gọi `download_url` nhận được từ response ở trên:
+Dùng nguyên `download_url` hoặc `stream_url` trong response:
 
 ```bash
-curl -L "https://download.meohd.io.vn/v1/stream?t=TOKEN" -o video.mp4
+curl -L "https://download.meohd.io.vn/api/stream?t=TOKEN" -o video.mp4
 ```
 
-Hỗ trợ header `Range: bytes=0-1048575` để stream từng đoạn hoặc tiếp tục tải (resume).
+Resume/seek bằng Range:
 
----
+```bash
+curl -L -H "Range: bytes=1048576-" \
+  "https://download.meohd.io.vn/api/stream?t=TOKEN" \
+  -o video.part
+```
 
-### 4.3. Bóc tách nhiều video đồng thời (`POST /v1/batch`)
+Mỗi request Range cũng tính là một lần dùng token. Token hết hạn/không tồn tại trả
+`404`; vượt `MAX_STREAM_REQUESTS_PER_TOKEN` trả `429`; upstream quá lớn trả `413`.
 
-#### 📥 Request:
+## 5. Batch
+
+```bash
+curl -X POST "https://download.meohd.io.vn/v1/batch" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
+  -d '{
+    "urls": [
+      "https://www.tiktok.com/@creator/video/111",
+      "https://www.youtube.com/watch?v=222",
+      "https://www.facebook.com/reel/333"
+    ],
+    "max_workers": 3
+  }'
+```
+
+- `urls`: 1–50 phần tử.
+- `max_workers`: 1–10, mặc định 3.
+- URL trùng được loại trước khi xử lý.
+
+Response:
+
 ```json
 {
-  "urls": [
-    "https://www.tiktok.com/@creator/video/111",
-    "https://www.youtube.com/watch?v=222",
-    "https://www.facebook.com/reel/333"
+  "success": true,
+  "total_requested": 3,
+  "total_downloaded": 2,
+  "total_failed": 1,
+  "downloaded": [
+    {
+      "success": true,
+      "source_url": "https://www.youtube.com/watch?v=222",
+      "video_id": "222"
+    }
   ],
-  "max_workers": 3
+  "failed": [
+    {
+      "url": "https://www.facebook.com/reel/333",
+      "error": "Không thể bóc link tải"
+    }
+  ]
 }
 ```
 
----
+Mỗi phần tử trong `downloaded` còn chứa đầy đủ các field của response extract.
 
-## 5. Mã nguồn tích hợp mẫu
+## 6. Channel/profile/playlist
 
-### 🐍 Python (Requests)
+```bash
+curl -X POST "https://download.meohd.io.vn/v1/channel" \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
+  -d '{"url":"https://www.youtube.com/@CHANNEL/videos","limit":30}'
+```
+
+- `limit`: 1–1000, mặc định 30.
+- Channel response không cấp token tải cho từng item. Client gọi lại endpoint extract
+  với `items[].url` khi cần danh sách format/download URL.
+
+```json
+{
+  "source": "youtube",
+  "channel_title": "Channel Name",
+  "channel_url": "https://www.youtube.com/@CHANNEL/videos",
+  "count": 1,
+  "items": [
+    {
+      "id": "VIDEO_ID",
+      "url": "https://www.youtube.com/watch?v=VIDEO_ID",
+      "title": "Tiêu đề video",
+      "caption": "Tiêu đề video",
+      "description": "",
+      "hashtags": [],
+      "author": "Channel Name",
+      "author_username": "channel-handle",
+      "channel": "Channel Name",
+      "thumbnail": "https://cdn.example/thumbnail.jpg",
+      "duration": 60,
+      "views": null,
+      "likes": null,
+      "comments": null,
+      "shares": null,
+      "published_at": null
+    }
+  ]
+}
+```
+
+## 7. Ví dụ client Python
+
 ```python
+from pathlib import Path
+
 import requests
 
 BASE_URL = "https://download.meohd.io.vn"
 API_KEY = "replace-with-backend-api-key"
 
-def download_tiktok_video(tiktok_url: str, output_path: str = "tiktok.mp4"):
-    # 1. Gọi endpoint chuyên biệt cho TikTok
-    res = requests.post(
-        f"{BASE_URL}/v1/tiktok/download",
-        json={"url": tiktok_url},
+
+def download_video(video_url: str, output_path: str) -> None:
+    response = requests.post(
+        f"{BASE_URL}/v1/extract",
+        json={"url": video_url},
         headers={"X-API-Key": API_KEY},
         timeout=30,
     )
-    res.raise_for_status()
-    data = res.json()
-    
-    print(f"🎬 Tải video: {data['title']}")
-    print(f"👤 Kênh: {data['user']['display_name']}")
-    
-    # 2. Stream dữ liệu về file
-    stream_url = data["download_url"]
-    with requests.get(stream_url, stream=True, timeout=60) as r:
-        r.raise_for_status()
-        with open(output_path, "wb") as f:
-            for chunk in r.iter_content(chunk_size=512 * 1024):
+    response.raise_for_status()
+    media_url = response.json()["download_url"]
+
+    with requests.get(media_url, stream=True, timeout=60) as media:
+        media.raise_for_status()
+        with Path(output_path).open("wb") as destination:
+            for chunk in media.iter_content(chunk_size=512 * 1024):
                 if chunk:
-                    f.write(chunk)
-                    
-    print(f"✅ Đã lưu video vào {output_path}")
-
-download_tiktok_video("https://www.tiktok.com/@creator/video/1234567890")
+                    destination.write(chunk)
 ```
 
-### ⚡ Node.js / TypeScript
-```typescript
-import fs from "node:fs";
-import { Readable } from "node:stream";
+## 8. Mã lỗi thường gặp
 
-const BASE_URL = "https://download.meohd.io.vn";
-const API_KEY = "replace-with-backend-api-key";
-
-async function downloadFacebookVideo(fbUrl: string, outputPath = "facebook.mp4") {
-  // 1. Lấy link tải từ route Facebook
-  const res = await fetch(`${BASE_URL}/v1/facebook/download`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-API-Key": API_KEY,
-    },
-    body: JSON.stringify({ url: fbUrl }),
-  });
-  
-  if (!res.ok) {
-    const errorData = await res.json();
-    throw new Error(`Lỗi: ${JSON.stringify(errorData)}`);
-  }
-  
-  const videoData = await res.json();
-  console.log(`🎬 Video: ${videoData.title}`);
-
-  // 2. Stream về file
-  const mediaRes = await fetch(videoData.download_url);
-  if (!mediaRes.ok || !mediaRes.body) {
-    throw new Error(`Lỗi tải stream: ${mediaRes.statusText}`);
-  }
-
-  const fileStream = fs.createWriteStream(outputPath);
-  // @ts-ignore
-  await Readable.fromWeb(mediaRes.body).pipe(fileStream);
-  console.log(`✅ Tải thành công: ${outputPath}`);
-}
-```
-
----
-
-## 5. Quét Kênh & Profile (`POST /api/channel` hoặc `/v1/channel`)
-
-Dùng để lấy danh sách N video mới nhất từ Channel/Profile (hỗ trợ TikTok, YouTube, v.v.), tự động xoay User-Agent Mobile để tránh bị chặn.
-
-### 📥 Request Body
-```json
-{
-  "url": "https://www.tiktok.com/@vtv24news",
-  "limit": 3
-}
-```
-
-### 📤 Response Thành Công (`200 OK`)
-```json
-{
-  "source": "tiktokuser",
-  "channel_title": "vtv24news",
-  "channel_url": "https://www.tiktok.com/@vtv24news",
-  "count": 3,
-  "items": [
-    {
-      "id": "7677784638051421461",
-      "url": "https://www.tiktok.com/@vtv24news/video/7677784638051421461",
-      "title": "Tiêu đề video...",
-      "caption": "Toàn bộ nội dung caption đầy đủ...",
-      "description": "Nội dung miêu tả...",
-      "hashtags": ["#vtv24", "#tiktoknews", "#VTV"],
-      "author": "VTV24",
-      "author_username": "vtv24news",
-      "channel": "VTV24",
-      "thumbnail": "https://p16-common-sign.tiktokcdn.com/...",
-      "duration": 47,
-      "views": 15900,
-      "likes": 312,
-      "comments": 0,
-      "shares": 1,
-      "published_at": "2026-08-25T03:30:00Z"
-    }
-  ]
-}
-```
+| HTTP | Trường hợp |
+| :---: | :--- |
+| `400` | Header `Range` sai cú pháp |
+| `401` | API key hoặc Telegram webhook secret sai |
+| `404` | Delivery token không tồn tại/hết hạn |
+| `413` | Media upstream vượt `MAX_DOWNLOAD_MB` |
+| `416` | Upstream từ chối khoảng byte được yêu cầu |
+| `422` | Schema sai, field thừa, URL sai hoặc `platform_mismatch` |
+| `429` | Vượt rate limit hoặc số lượt dùng token |
+| `502` | Provider/upstream không extract hoặc stream được |
+| `503` | Thiếu cấu hình auth, store lỗi hoặc hết slot/tài nguyên |

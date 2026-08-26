@@ -65,7 +65,7 @@ class ProviderRegistry:
                             if pending is not future:
                                 pending.cancel()
                         return info
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - provider isolation boundary.
                         logger.warning("Provider %s failed: %s", item.name, exc)
                         failures.append(item.name)
                 continue
@@ -76,7 +76,7 @@ class ProviderRegistry:
                     raise ProviderError("Provider trả dữ liệu không hợp lệ")
                 info.setdefault("_link_provider", provider.name)
                 return info
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - fall through to the next provider.
                 logger.warning("Provider %s failed: %s", provider.name, exc)
                 failures.append(provider.name)
         detail = ", ".join(dict.fromkeys(failures)) or "không có provider phù hợp"
@@ -89,7 +89,7 @@ class ProviderRegistry:
                     result = provider.extract_channel(url, limit=limit)
                     if isinstance(result, dict) and result.get("entries"):
                         return result
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - fall through to the next provider.
                     logger.warning("Provider %s failed channel extraction for %s: %s", provider.name, url, exc)
         return None
 

@@ -5,7 +5,6 @@ Provides realistic, up-to-date mobile browser identifiers across iOS and Android
 from __future__ import annotations
 
 import random
-from typing import Any
 
 MOBILE_USER_AGENTS: tuple[str, ...] = (
     # iOS Safari (iPhone 15 / 16 / Pro Max)

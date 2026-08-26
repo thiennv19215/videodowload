@@ -5,22 +5,21 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 import main
-
 from core.lightweight_api import (
-    ExtractCoordinator,
     ExpiringTokenStore,
+    ExtractCoordinator,
+    UpstreamStreamError,
     extract_batch,
     extract_channel,
     extract_video,
     iter_stream_proxy,
     open_stream_proxy,
     stream_target,
-    token_store,
 )
 from core.models import ExtractResponse
-
 
 VIDEO_INFO = {
     "id": "video-123",
@@ -88,6 +87,11 @@ class LightweightApiTests(unittest.TestCase):
         self.assertEqual(
             coordinator.run("same-url", lambda: {"title": "new"}, 60)["title"],
             "cached",
+        )
+        self.assertTrue(coordinator.invalidate("same-url"))
+        self.assertEqual(
+            coordinator.run("same-url", lambda: {"title": "new"}, 60)["title"],
+            "new",
         )
 
     def test_public_compatibility_routes_are_registered(self):
@@ -197,6 +201,17 @@ class LightweightApiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.reserve_use(token, "stream", 2)
 
+    def test_token_cache_eviction_removes_use_count(self):
+        store = ExpiringTokenStore()
+        with patch.dict(os.environ, {"LIGHTWEIGHT_TOKEN_CACHE_SIZE": "100"}):
+            first_token = store.issue("stream", {"url": "https://example.com/0"})
+            for index in range(100):
+                store.issue("stream", {"url": f"https://example.com/{index + 1}"})
+
+        self.assertNotIn(first_token, store._items)
+        self.assertNotIn(first_token, store._use_counts)
+        self.assertEqual(len(store._items), len(store._use_counts))
+
     def test_stream_proxy_forwards_range_and_returns_attachment(self):
         store = ExpiringTokenStore()
         token = store.issue(
@@ -232,16 +247,83 @@ class LightweightApiTests(unittest.TestCase):
         self.assertEqual(request.get_header("Referer"), "https://provider.example/")
         self.assertEqual(status, 206)
         self.assertEqual(headers["Content-Range"], "bytes 0-3/4")
+        self.assertNotIn("Content-Length", headers)
         self.assertIn("attachment;", headers["Content-Disposition"])
         self.assertEqual(streamed, b"data")
 
+    def test_stream_proxy_refreshes_rejected_cached_media_url(self):
+        store = ExpiringTokenStore()
+        original_token = store.issue(
+            "stream",
+            {
+                "url": "https://bad-cdn.example/video.mp4",
+                "source_url": "https://www.tiktok.com/@creator/video/123",
+                "provider": "generic",
+                "headers": {},
+                "title": "Video",
+                "ext": "mp4",
+            },
+        )
+        fresh_token = store.issue(
+            "stream",
+            {
+                "url": "https://fresh-cdn.example/video.mp4",
+                "source_url": "https://www.tiktok.com/@creator/video/123",
+                "provider": "tiktok",
+                "headers": {},
+                "title": "Video",
+                "ext": "mp4",
+            },
+        )
+        fresh_response = io.BytesIO(b"x")
+        fresh_response.headers = {"Content-Length": "1", "Content-Type": "video/mp4"}
+        fresh_response.status = 206
+        opener = Mock()
+        opener.open.side_effect = [
+            HTTPError("https://bad-cdn.example/video.mp4", 403, "Forbidden", {}, None),
+            fresh_response,
+        ]
+
+        with (
+            patch("core.lightweight_api.token_store", store),
+            patch(
+                "core.lightweight_api.validate_public_http_url",
+                side_effect=lambda value, resolve_dns=False: value,
+            ),
+            patch("core.lightweight_api.build_opener", return_value=opener),
+            patch("core.lightweight_api.invalidate_video_extract") as invalidate,
+            patch(
+                "core.lightweight_api.extract_video",
+                return_value={
+                    "download_url": f"http://stream-refresh.invalid/api/stream?t={fresh_token}"
+                },
+            ),
+        ):
+            upstream, status, _headers = open_stream_proxy(original_token, "bytes=0-0")
+            streamed = b"".join(iter_stream_proxy(upstream))
+
+        self.assertEqual(status, 206)
+        self.assertEqual(streamed, b"x")
+        self.assertEqual(
+            store.get(original_token, "stream")["url"],
+            "https://fresh-cdn.example/video.mp4",
+        )
+        invalidate.assert_called_once()
+
+    def test_stream_proxy_rejects_truncated_upstream_body(self):
+        response = io.BytesIO(b"data")
+        response.headers = {"Content-Length": "8"}
+        with self.assertRaisesRegex(UpstreamStreamError, "trước khi truyền đủ"):
+            b"".join(iter_stream_proxy(response))
+
     def test_stream_proxy_stops_after_total_deadline(self):
         response = io.BytesIO(b"data")
-        with patch.dict(os.environ, {"MAX_STREAM_DURATION_SECONDS": "30"}), patch(
-            "core.lightweight_api.time.monotonic", side_effect=[0.0, 31.0]
+        with (
+            patch.dict(os.environ, {"MAX_STREAM_DURATION_SECONDS": "30"}),
+            patch("core.lightweight_api.time.monotonic", side_effect=[0.0, 31.0]),
+            self.assertRaises(UpstreamStreamError),
         ):
-            with self.assertRaises(Exception):
-                b"".join(iter_stream_proxy(response))
+            b"".join(iter_stream_proxy(response))
 
 
 if __name__ == "__main__":

@@ -28,6 +28,15 @@ class RateLimitTests(unittest.TestCase):
             self.assertTrue(limiter.check("client-a")[0])
             self.assertFalse(limiter.check("client-a")[0])
 
+    def test_weighted_cost_cannot_bypass_url_quota(self):
+        limiter = FixedWindowRateLimiter("TEST_WEIGHTED_LIMIT", 5)
+        with patch.dict(os.environ, {"TEST_WEIGHTED_LIMIT": "5"}):
+            allowed, remaining, _ = limiter.check("client-a", cost=3)
+            self.assertTrue(allowed)
+            self.assertEqual(remaining, 2)
+            self.assertFalse(limiter.check("client-a", cost=3)[0])
+            self.assertTrue(limiter.check("client-a", cost=2)[0])
+
 
 if __name__ == "__main__":
     unittest.main()
