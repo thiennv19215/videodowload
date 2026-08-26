@@ -15,7 +15,6 @@ from urllib.request import Request, build_opener
 from core.security import PublicNetworkRedirectHandler, validate_public_http_url
 
 logger = logging.getLogger(__name__)
-
 # ==============================================================================
 # 1. ERRORS & CONSTANTS
 # ==============================================================================
