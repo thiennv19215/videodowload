@@ -3,7 +3,8 @@ import html
 import logging
 import os
 import re
-from urllib.parse import urlencode, urljoin
+import time
+from urllib.parse import urlencode, urljoin, urlparse
 from urllib.request import Request, build_opener
 
 from core.providers.base import BaseProvider, ProviderError
@@ -33,12 +34,35 @@ class TikTokProvider(BaseProvider):
         without_tags = re.sub(r"<[^>]+>", " ", value or "")
         return re.sub(r"\s+", " ", html.unescape(without_tags)).strip()
 
+    @staticmethod
+    def _resolve_short_url(url: str) -> str:
+        """Resolve TikTok share links so author metadata can use the canonical username."""
+        host = (urlparse(url).hostname or "").lower().rstrip(".")
+        if host not in {"vt.tiktok.com", "vm.tiktok.com"}:
+            return url
+        request = Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
+            },
+        )
+        try:
+            opener = build_opener(PublicNetworkRedirectHandler())
+            with opener.open(request, timeout=5) as response:
+                resolved = validate_public_http_url(response.geturl(), resolve_dns=False)
+            if url_matches_hosts(resolved, TIKTOK_HOSTS):
+                return resolved
+        except Exception as exc:  # noqa: BLE001 - metadata enrichment must not block extraction.
+            logger.debug("Không resolve được link TikTok rút gọn: %s", exc)
+        return url
+
     def extract(self, url: str) -> dict:
+        canonical_url = self._resolve_short_url(url)
         endpoint = os.getenv("TIKTOK_SSSTIK_API_URL", "https://ssstik.io/abc?url=dl").strip()
         endpoint = validate_public_http_url(endpoint, resolve_dns=True)
         request = Request(
             endpoint,
-            data=urlencode({"id": url, "locale": "en", "tt": "0"}).encode("utf-8"),
+            data=urlencode({"id": canonical_url, "locale": "en", "tt": "0"}).encode("utf-8"),
             headers={
                 "Accept": "text/html,application/xhtml+xml",
                 "Content-Type": "application/x-www-form-urlencoded",
@@ -48,24 +72,54 @@ class TikTokProvider(BaseProvider):
             },
             method="POST",
         )
+        raw_delays = os.getenv("TIKTOK_PROVIDER_RETRY_DELAYS_SECONDS", "2,5,10")
         try:
-            opener = build_opener(PublicNetworkRedirectHandler())
-            with opener.open(
-                request,
-                timeout=max(3, int(os.getenv("TIKTOK_PROVIDER_TIMEOUT_SECONDS", "10"))),
-            ) as response:
-                body = response.read().decode("utf-8", errors="ignore")
-        except Exception as exc:
-            raise ProviderError(f"TikTok provider không phản hồi: {exc}") from exc
+            retry_delays = [
+                max(0.0, float(item.strip()))
+                for item in raw_delays.split(",")
+                if item.strip()
+            ][:3]
+        except ValueError:
+            retry_delays = [2.0, 5.0, 10.0]
 
-        links = re.findall(
-            r'href="([^"]+)"[^>]*class="[^"]*download[^"]*"',
-            body,
-            flags=re.IGNORECASE,
-        )
-        unique_links = list(dict.fromkeys(urljoin("https://ssstik.io/", item) for item in links))
+        unique_links: list[str] = []
+        last_error: Exception | None = None
+        for attempt in range(len(retry_delays) + 1):
+            try:
+                opener = build_opener(PublicNetworkRedirectHandler())
+                with opener.open(
+                    request,
+                    timeout=max(3, int(os.getenv("TIKTOK_PROVIDER_TIMEOUT_SECONDS", "10"))),
+                ) as response:
+                    body = response.read().decode("utf-8", errors="ignore")
+                links = re.findall(
+                    r'href="([^"]+)"[^>]*class="[^"]*download[^"]*"',
+                    body,
+                    flags=re.IGNORECASE,
+                )
+                unique_links = list(
+                    dict.fromkeys(urljoin("https://ssstik.io/", item) for item in links)
+                )
+                if unique_links:
+                    break
+                last_error = ProviderError("TikTok upstream tạm thời chưa trả link tải")
+            except Exception as exc:  # noqa: BLE001 - transient upstream failures are retried.
+                last_error = exc
+
+            if attempt < len(retry_delays):
+                delay = retry_delays[attempt]
+                logger.warning(
+                    "TikTok provider chưa trả link; retry %s/%s sau %.1fs",
+                    attempt + 1,
+                    len(retry_delays),
+                    delay,
+                )
+                time.sleep(delay)
+
         if not unique_links:
-            raise ProviderError("TikTok provider không tìm thấy link tải video")
+            raise ProviderError(
+                f"TikTok upstream tạm thời không trả link tải video: {last_error}"
+            ) from last_error
 
         formats = []
         for index, link in enumerate(unique_links, start=1):
@@ -119,6 +173,12 @@ class TikTokProvider(BaseProvider):
             body,
             flags=re.IGNORECASE | re.DOTALL,
         )
+        if not author_match:
+            author_match = re.search(
+                r'<h2[^>]*>(.*?)</h2>',
+                body,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
         display_name = self._plain_text(author_match.group(1)) if author_match else ""
 
         thumbnail_url = None
@@ -142,7 +202,7 @@ class TikTokProvider(BaseProvider):
                 except Exception:
                     pass
 
-        user_match = re.search(r"tiktok\.com/@([a-zA-Z0-9_.-]+)", url)
+        user_match = re.search(r"tiktok\.com/@([a-zA-Z0-9_.-]+)", canonical_url)
         username = user_match.group(1) if user_match else ""
 
         video_id = ""
@@ -169,10 +229,10 @@ class TikTokProvider(BaseProvider):
             "channel": display_name or username,
             "channel_id": username,
             "channel_url": f"https://www.tiktok.com/@{username}" if username else None,
-            "webpage_url": url,
+            "webpage_url": canonical_url,
             "formats": formats,
             "_user": {
-                "id": video_id,
+                "id": username,
                 "username": username,
                 "display_name": display_name or username,
                 "avatar_url": avatar_url,

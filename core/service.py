@@ -56,6 +56,21 @@ def classify_extract_error(exc: Exception, url: str = "") -> ExtractError:
 
     err_str = str(exc).lower()
 
+    # Phản hồi extractor bất thường thường là lỗi upstream tạm thời, không đủ
+    # căn cứ để kết luận video đã bị xóa.
+    if any(k in err_str for k in (
+        "unexpected response from webpage request",
+        "upstream tạm thời",
+        "temporarily unavailable",
+        "service unavailable",
+    )):
+        return ExtractError(
+            message="Nguồn TikTok tạm thời chưa trả được video. Vui lòng thử lại sau",
+            code="upstream_temporarily_unavailable",
+            status_code=503,
+            detail=str(exc),
+        )
+
     # 1. Kênh không tồn tại / không tìm thấy user ID
     if any(k in err_str for k in ("unable to extract secondary user id", "unable to recognize tab", "user not found", "account not found", "no public videos", "không có video", "channel not found")):
         return ExtractError(
@@ -66,7 +81,7 @@ def classify_extract_error(exc: Exception, url: str = "") -> ExtractError:
         )
 
     # 2. Video không tồn tại / Đã bị xóa
-    if any(k in err_str for k in ("not found", "404", "does not exist", "video unavailable", "video has been removed", "deleted", "no video found", "không tìm thấy", "unexpected response from webpage request", "provider thất bại")):
+    if any(k in err_str for k in ("not found", "404", "does not exist", "video unavailable", "video has been removed", "deleted", "no video found", "không tìm thấy")):
         return ExtractError(
             message="Video không tồn tại hoặc đã bị tác giả gỡ bỏ khỏi nền tảng",
             code="video_not_found",

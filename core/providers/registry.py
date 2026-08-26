@@ -67,7 +67,7 @@ class ProviderRegistry:
                         return info
                     except Exception as exc:
                         logger.warning("Provider %s failed: %s", item.name, exc)
-                        failures.append(item.name)
+                        failures.append(f"{item.name}: {exc}")
                 continue
 
             try:
@@ -78,7 +78,7 @@ class ProviderRegistry:
                 return info
             except Exception as exc:
                 logger.warning("Provider %s failed: %s", provider.name, exc)
-                failures.append(provider.name)
+                failures.append(f"{provider.name}: {exc}")
         detail = ", ".join(dict.fromkeys(failures)) or "không có provider phù hợp"
         raise ProviderError(f"Không thể bóc link tải; provider thất bại: {detail}")
 
