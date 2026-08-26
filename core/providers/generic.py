@@ -2,7 +2,7 @@ import logging
 import os
 from typing import Any
 
-import yt_dlp
+import yt_dlp  # type: ignore[import-untyped]
 
 from core.providers.base import BaseProvider, ProviderError
 from core.ytdlp_options import apply_ytdlp_access_options

@@ -1,19 +1,18 @@
-import mimetypes
 import logging
+import mimetypes
 import os
 import re
 import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from typing import Any, BinaryIO
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, build_opener
 
 from core.security import PublicNetworkRedirectHandler, validate_public_http_url
-
 
 logger = logging.getLogger(__name__)
 # ==============================================================================
@@ -60,7 +59,8 @@ class ExpiringTokenStore:
             self._use_counts.pop(token, None)
         max_items = max(100, int(os.getenv("LIGHTWEIGHT_TOKEN_CACHE_SIZE", "10000")))
         while len(self._items) >= max_items:
-            self._items.popitem(last=False)
+            evicted_token, _ = self._items.popitem(last=False)
+            self._use_counts.pop(evicted_token, None)
 
     def issue(self, kind: str, payload: dict, ttl_seconds: int | None = None) -> str:
         ttl = ttl_seconds or max(60, int(os.getenv("LIGHTWEIGHT_TOKEN_TTL_SECONDS", "900")))
@@ -165,8 +165,8 @@ def _refresh_stream_payload(
     try:
         import core.lightweight_api as _api
 
-        invalidate_fn = getattr(_api, "invalidate_video_extract")
-        extract_fn = getattr(_api, "extract_video")
+        invalidate_fn = _api.invalidate_video_extract
+        extract_fn = _api.extract_video
         store = getattr(_api, "token_store", token_store)
         invalidate_fn(source_url)
         refreshed = extract_fn(
@@ -232,7 +232,7 @@ def open_stream_proxy(
 
     payload = stream_target(token)
     opener = opener_fn(PublicNetworkRedirectHandler())
-    response: BinaryIO | None = None
+    response: Any = None
     for attempt in range(2):
         media_url = validate_fn(payload["url"], resolve_dns=True)
         request = Request(
@@ -273,7 +273,7 @@ def open_stream_proxy(
             )
             raise UpstreamStreamError("Không thể kết nối nguồn video", status_code=502) from exc
 
-    if response is None:
+    if response is None:  # Defensive guard; the loop either opens or raises.
         raise UpstreamStreamError("Không thể kết nối nguồn video", status_code=502)
 
     declared_length = int(response.headers.get("Content-Length") or 0) if response.headers.get("Content-Length", "").isdigit() else None
@@ -301,9 +301,10 @@ def open_stream_proxy(
             "Content-Disposition, Content-Length, Content-Range, Accept-Ranges"
         ),
     }
-    # Social CDNs sometimes close early while still advertising the original
-    # Content-Length. Use chunked framing so an incomplete body is reported by
-    # the generator instead of crashing h11 at end-of-message.
+    # Do not forward Content-Length. Some social CDNs close early while still
+    # advertising the original size, which makes h11 abort the response with
+    # "Too little data for declared Content-Length". Chunked framing lets the
+    # generator report an incomplete upstream body cleanly instead.
     for header_name in ("Content-Range", "Accept-Ranges", "ETag", "Last-Modified"):
         value = response.headers.get(header_name)
         if value:
@@ -313,9 +314,9 @@ def open_stream_proxy(
 
 
 def iter_stream_proxy(
-    response: BinaryIO,
+    response: Any,
     on_close: Callable[[], None] | None = None,
-) -> Iterator[bytes]:
+) -> Generator[bytes, None, None]:
     """Stream từng chunk 256KB trực tiếp từ upstream về client với kiểm soát tốc độ và dung lượng."""
     streamed = 0
     byte_limit = max_download_bytes()

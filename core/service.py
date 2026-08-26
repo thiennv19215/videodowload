@@ -9,14 +9,16 @@ from concurrent.futures import (
     FIRST_COMPLETED,
     Future,
     ThreadPoolExecutor,
-    TimeoutError as FutureTimeoutError,
     wait,
+)
+from concurrent.futures import (
+    TimeoutError as FutureTimeoutError,
 )
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote, urlparse
 
-import yt_dlp
+import yt_dlp  # type: ignore[import-untyped]
 
 from core.providers import LinkProviderError, default_link_providers
 from core.security import detect_video_platform, validate_public_http_url
@@ -132,7 +134,7 @@ class ExtractCoordinator:
 
     def __init__(self) -> None:
         self._cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
-        self._inflight: dict[str, Future] = {}
+        self._inflight: dict[str, Future[dict]] = {}
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(
             max(1, int(os.getenv("MAX_CONCURRENT_EXTRACTS", "20")))
@@ -155,10 +157,12 @@ class ExtractCoordinator:
                 self._cache.move_to_end(key)
                 return copy.deepcopy(cached[1])
             future = self._inflight.get(key)
-            owner = future is None
-            if owner:
+            if future is None:
+                owner = True
                 future = Future()
                 self._inflight[key] = future
+            else:
+                owner = False
 
         if not owner:
             try:
@@ -283,7 +287,8 @@ def _published_at(info: dict) -> str | None:
 
 
 def _user_metadata(info: dict) -> dict:
-    provider_user = info.get("_user") if isinstance(info.get("_user"), dict) else {}
+    raw_provider_user = info.get("_user")
+    provider_user: dict = raw_provider_user if isinstance(raw_provider_user, dict) else {}
     username = str(
         provider_user.get("username")
         or info.get("uploader_id")
@@ -353,7 +358,7 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
     if not raw_formats and info.get("url"):
         raw_formats = [info]
 
-    grouped: dict[tuple, dict] = {}
+    grouped: dict[tuple[Any, ...], dict] = {}
     for item in raw_formats:
         if not isinstance(item, dict) or not item.get("url"):
             continue
@@ -366,6 +371,7 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
             continue
         ext = str(item.get("ext") or "bin").lower()
         height = _number(item.get("height"))
+        key: tuple[Any, ...]
         if kind == "audio":
             key = (kind, ext)
         else:
@@ -587,7 +593,7 @@ def extract_channel(url: str, limit: int = 30) -> dict:
     extract_raw_fn = getattr(_api, "_extract_raw", _extract_raw)
     info = extract_raw_fn(url, flat_playlist=True, limit=limit)
     entries = info.get("entries") or []
-    items = []
+    items: list[dict] = []
     for raw_entry in entries:
         if len(items) >= limit or not isinstance(raw_entry, dict):
             break
@@ -682,7 +688,7 @@ def extract_batch(
             try:
                 _, result = future.result()
                 downloaded.append({"success": True, "source_url": item_url, **result})
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - batch reports per-item failures.
                 failed.append({"url": item_url, "error": str(exc)})
             _submit_next()
 

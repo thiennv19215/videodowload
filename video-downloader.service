@@ -4,10 +4,14 @@ After=network.target
 
 [Service]
 Type=simple
-User=root
+User=www-data
+Group=www-data
 WorkingDirectory=/var/www/video_downloader_service
 EnvironmentFile=/var/www/video_downloader_service/.env
-ExecStart=/var/www/video_downloader_service/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8001 --workers 2
+StateDirectory=video-downloader
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/video-downloader
+ExecStart=/var/www/video_downloader_service/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8001 --workers 1 --no-access-log
 Restart=always
 RestartSec=5
 KillMode=mixed

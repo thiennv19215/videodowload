@@ -1,9 +1,10 @@
 import unittest
+
 from core.user_agents import (
-    MOBILE_USER_AGENTS,
     ACCEPT_LANGUAGES,
-    get_random_mobile_user_agent,
+    MOBILE_USER_AGENTS,
     get_random_mobile_headers,
+    get_random_mobile_user_agent,
 )
 
 

@@ -19,12 +19,10 @@ class BaseProvider(ABC):
     @abstractmethod
     def can_handle(self, url: str) -> bool:
         """Kiểm tra xem provider này có hỗ trợ URL đầu vào không."""
-        pass
 
     @abstractmethod
     def extract(self, url: str) -> dict:
         """Bóc tách metadata và link video sạch không tải file về đĩa."""
-        pass
 
     def can_handle_channel(self, url: str) -> bool:
         """Kiểm tra xem provider có hỗ trợ quét kênh/profile URL này không."""

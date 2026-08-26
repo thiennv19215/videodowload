@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import main
 from core.api_key_store import ApiKeyStore
+from core.rate_limit import FixedWindowRateLimiter
 
 
 class ApiContractTests(unittest.TestCase):
@@ -144,6 +145,73 @@ class ApiContractTests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["total_downloaded"], 1)
+
+    def test_public_batch_rate_limit_is_weighted_by_url_count(self):
+        limiter = FixedWindowRateLimiter("TEST_PUBLIC_BATCH_URLS", 2)
+        with patch.dict(
+            os.environ,
+            {"TEST_PUBLIC_BATCH_URLS": "2"},
+            clear=False,
+        ), patch.object(main, "public_batch_limiter", limiter), patch(
+            "main.extract_batch"
+        ) as mock_extract_batch:
+            response = self.client.post(
+                "/api/batch",
+                json={
+                    "urls": [
+                        "https://example.com/1",
+                        "https://example.com/2",
+                        "https://example.com/3",
+                    ],
+                    "max_workers": 2,
+                },
+            )
+
+        self.assertEqual(response.status_code, 429)
+        mock_extract_batch.assert_not_called()
+
+    def test_public_channel_rejects_more_than_30_items(self):
+        response = self.client.post(
+            "/api/channel",
+            json={"url": "https://www.youtube.com/@demo", "limit": 31},
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_channel_openapi_exposes_separate_public_and_backend_limits(self):
+        paths = main.app.openapi()["paths"]
+        public_limit = paths["/api/channel"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+        backend_limit = paths["/v1/channel"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+        schemas = main.app.openapi()["components"]["schemas"]
+        self.assertNotEqual(public_limit, backend_limit)
+        self.assertEqual(schemas[public_limit.rsplit("/", 1)[-1]]["properties"]["limit"]["maximum"], 30)
+        self.assertEqual(schemas[backend_limit.rsplit("/", 1)[-1]]["properties"]["limit"]["maximum"], 1000)
+
+    def test_backend_channel_preserves_1000_item_contract(self):
+        with patch("main.extract_channel", return_value={"count": 0, "items": []}):
+            response = self.client.post(
+                "/v1/channel",
+                headers=self.api_headers,
+                json={"url": "https://www.youtube.com/@demo", "limit": 1000},
+            )
+        self.assertEqual(response.status_code, 200)
+
+    def test_systemd_unit_uses_one_non_root_worker(self):
+        unit = (Path(__file__).parents[1] / "video-downloader.service").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("User=www-data", unit)
+        self.assertIn("--workers 1", unit)
+        self.assertIn("StateDirectory=video-downloader", unit)
+        self.assertIn("ReadWritePaths=/var/lib/video-downloader", unit)
+        self.assertNotIn("User=root", unit)
+
+    def test_one_click_deploy_blocks_root_and_hardens_local_state(self):
+        script = (Path(__file__).parents[1] / "deploy.sh").read_text(encoding="utf-8")
+        self.assertIn('if [ "$(id -u)" -eq 0 ]', script)
+        self.assertIn("chmod 600 .env", script)
+        self.assertIn("chmod 700 state", script)
+        self.assertIn("NoNewPrivileges=true", script)
+        self.assertIn("--workers 1 --no-access-log", script)
 
     def test_backend_route_rejects_missing_api_key(self):
         response = self.client.post(

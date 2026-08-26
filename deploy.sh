@@ -9,6 +9,11 @@ echo "========================================================="
 echo " 🚀 BẮT ĐẦU TRIỂN KHAI VIDEO DOWNLOADER SERVICE TRÊN VPS"
 echo "========================================================="
 
+if [ "$(id -u)" -eq 0 ]; then
+    echo "❌ Không chạy deploy.sh bằng root; dùng user deploy có sudo." >&2
+    exit 1
+fi
+
 # 1. Cập nhật hệ thống và cài đặt công cụ cần thiết
 echo "[1/5] Đang cập nhật gói hệ thống & cài curl, git, python3-pip..."
 sudo apt-get update -y
@@ -22,9 +27,13 @@ else
     echo "[2/5] File .env đã tồn tại, tiếp tục..."
 fi
 
+# Secrets trong EnvironmentFile không được để world-readable.
+chmod 600 .env
+
 # 3. Tạo thư mục downloads
 mkdir -p downloads
 mkdir -p state
+chmod 700 state
 
 # 4. Kiểm tra Docker & Docker Compose
 COMPOSE_CMD=()
@@ -62,9 +71,13 @@ After=network.target
 
 [Service]
 User=$CURRENT_USER
+Group=$CURRENT_USER
 WorkingDirectory=$APP_DIR
 EnvironmentFile=$APP_DIR/.env
-ExecStart=$APP_DIR/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8001
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ExecStart=$APP_DIR/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8001 --workers 1 --no-access-log
 Restart=always
 RestartSec=5
 

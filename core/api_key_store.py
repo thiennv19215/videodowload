@@ -86,6 +86,7 @@ class ApiKeyStore:
                             "CREATE INDEX IF NOT EXISTS idx_api_keys_client_id ON api_keys(client_id)"
                         )
                     try:
+                        assert self.db_path is not None
                         os.chmod(self.db_path, 0o600)
                     except OSError:
                         pass

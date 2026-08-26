@@ -176,7 +176,7 @@ class TelegramBotService:
     def _is_admin(self, chat_id: int | str, from_user: dict | None = None) -> bool:
         admin_ids_str = os.getenv("TELEGRAM_ADMIN_IDS", "").strip()
         if not admin_ids_str:
-            return True
+            return False
         allowed = {item.strip() for item in admin_ids_str.split(",") if item.strip()}
         user_id = str(from_user.get("id") if from_user else "").strip()
         return str(chat_id) in allowed or (user_id != "" and user_id in allowed)
@@ -221,7 +221,10 @@ class TelegramBotService:
         """Xử lý sự kiện khi người dùng bấm vào các nút trong Menu Inline."""
         query_id = callback_query.get("id")
         from_user = callback_query.get("from") or {}
-        chat_id = callback_query.get("message", {}).get("chat", {}).get("id") or from_user.get("id")
+        raw_chat_id = callback_query.get("message", {}).get("chat", {}).get("id") or from_user.get("id")
+        if not isinstance(raw_chat_id, (int, str)):
+            return
+        chat_id: int | str = raw_chat_id
         data = str(callback_query.get("data") or "").strip()
 
         self._api_call("answerCallbackQuery", data={"callback_query_id": query_id})
@@ -272,7 +275,7 @@ class TelegramBotService:
                     f"<code>X-API-Key: {html.escape(result.get('api_key', ''))}</code>"
                 )
                 self.send_message(chat_id, resp, reply_markup=self.get_main_menu_keyboard(is_admin))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Telegram boundary reports errors to the admin.
                 self.send_message(chat_id, f"❌ Lỗi cấp key: {html.escape(str(exc))}")
             return
 
@@ -294,7 +297,7 @@ class TelegramBotService:
                 if len(keys) > 15:
                     lines.append(f"\n<i>...và còn {len(keys) - 15} keys khác.</i>")
                 self.send_message(chat_id, "\n".join(lines), reply_markup=self.get_main_menu_keyboard(is_admin))
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Telegram boundary reports errors to the admin.
                 self.send_message(chat_id, f"❌ Lỗi: {html.escape(str(exc))}")
             return
 
@@ -404,7 +407,7 @@ class TelegramBotService:
                 if len(keys) > 25:
                     lines.append(f"\n<i>...và còn {len(keys) - 25} keys khác.</i>")
                 self.send_message(chat_id, "\n".join(lines), reply_to_message_id=message_id)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Telegram boundary reports errors to the admin.
                 self.send_message(chat_id, f"❌ Không thể đọc danh sách key: {html.escape(str(exc))}", reply_to_message_id=message_id)
             return
 
@@ -424,7 +427,7 @@ class TelegramBotService:
                     self.send_message(chat_id, f"✅ Đã thu hồi thành công API key: <code>{html.escape(target_key_id)}</code>", reply_to_message_id=message_id)
                 else:
                     self.send_message(chat_id, f"⚠️ Không tìm thấy hoặc key <code>{html.escape(target_key_id)}</code> đã bị thu hồi trước đó.", reply_to_message_id=message_id)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Telegram boundary reports errors to the admin.
                 self.send_message(chat_id, f"❌ Lỗi khi thu hồi key: {html.escape(str(exc))}", reply_to_message_id=message_id)
             return
 
@@ -452,7 +455,10 @@ class TelegramBotService:
             metadata = extract_video(target_url, base_url=base_url, stream_path="/v1/stream")
             platform = str(metadata.get("platform") or "video").upper()
             title = html.escape(str(metadata.get("title") or "Video"))
-            user = metadata.get("user") if isinstance(metadata.get("user"), dict) else {}
+            raw_user = metadata.get("user")
+            user: dict[str, Any] = {}
+            if isinstance(raw_user, dict):
+                user = {str(key): value for key, value in raw_user.items()}
             author_name = str(
                 user.get("display_name")
                 or metadata.get("author")
@@ -477,9 +483,11 @@ class TelegramBotService:
             download_url = metadata.get("download_url") or metadata.get("stream_url")
 
             caption_lines = [
-                f"🎬 <b>{title}</b>\n\n"
-                f"👤 <b>Tác giả:</b> {author}\n"
-                f"🌐 <b>Nền tảng:</b> {platform}"
+                (
+                    f"🎬 <b>{title}</b>\n\n"
+                    f"👤 <b>Tác giả:</b> {author}\n"
+                    f"🌐 <b>Nền tảng:</b> {platform}"
+                )
             ]
             if duration > 0:
                 caption_lines.append(f"⏱ <b>Thời lượng:</b> {duration}s")
@@ -586,8 +594,8 @@ class TelegramBotService:
             logger.info("[TelegramBot] Chế độ webhook đã bật; không khởi động long polling.")
             try:
                 self.setup_bot_commands()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[TelegramBot] Không thể đăng ký commands menu: %s", exc)
             return
         if self.mode != "polling":
             logger.error("[TelegramBot] TELEGRAM_MODE không hợp lệ: %s", self.mode)

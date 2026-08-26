@@ -33,7 +33,7 @@ from core.stream import (
     token_store,
 )
 
-__all__ = [
+__all__ = [  # noqa: RUF022 - exports are grouped by subsystem for compatibility.
     # Helpers
     "time",
     "build_opener",

@@ -1,7 +1,7 @@
 import os
 import re
-import sys
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -12,7 +12,6 @@ if hasattr(sys.stderr, "reconfigure"):
 
 import boto3
 from dotenv import load_dotenv
-
 
 load_dotenv()
 
@@ -179,6 +178,7 @@ exit 1
     authorize_ssh()
     result = subprocess.run(
         ssh_args(private_key_path, public_ip) + [remote_setup],
+        check=False,
         capture_output=True,
         text=True,
         encoding="utf-8",

@@ -1,4 +1,5 @@
 import base64
+import binascii
 import html
 import logging
 import os
@@ -165,8 +166,8 @@ class TikTokProvider(BaseProvider):
                     decoded = base64.b64decode(encoded_part).decode("utf-8", errors="ignore")
                     if decoded.startswith(("http://", "https://")):
                         avatar_url = decoded
-                except Exception:
-                    pass
+                except (binascii.Error, UnicodeDecodeError):
+                    logger.debug("Không giải mã được avatar TikTok từ SSSTik")
 
         author_match = re.search(
             r'<div[^>]*class="pure-u-18-24"[^>]*>.*?<h2[^>]*>(.*?)</h2>',
@@ -199,8 +200,8 @@ class TikTokProvider(BaseProvider):
                     decoded = base64.b64decode(encoded_part).decode("utf-8", errors="ignore")
                     if decoded.startswith(("http://", "https://")):
                         thumbnail_url = decoded
-                except Exception:
-                    pass
+                except (binascii.Error, UnicodeDecodeError):
+                    logger.debug("Không giải mã được thumbnail TikTok từ SSSTik")
 
         user_match = re.search(r"tiktok\.com/@([a-zA-Z0-9_.-]+)", canonical_url)
         username = user_match.group(1) if user_match else ""
@@ -245,7 +246,7 @@ class TikTokProvider(BaseProvider):
         return self.can_handle(url)
 
     def extract_channel(self, url: str, limit: int = 30) -> dict | None:
-        import yt_dlp
+        import yt_dlp  # type: ignore[import-untyped]
         options = {
             "quiet": True,
             "no_warnings": True,
@@ -261,7 +262,7 @@ class TikTokProvider(BaseProvider):
                 if isinstance(info, dict):
                     info["_link_provider"] = self.name
                     return info
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - channel extraction falls back to generic.
             logger.warning("TikTok channel extraction error: %s", exc)
             return None
         return None
