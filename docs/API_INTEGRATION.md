@@ -221,6 +221,11 @@ curl -X POST "https://download.meohd.io.vn/v1/channel" \
 - `limit`: 1–1000, mặc định 30.
 - Channel response không cấp token tải cho từng item. Client gọi lại endpoint extract
   với `items[].url` khi cần danh sách format/download URL.
+- Nếu kênh không có video công khai, API trả `404` với `detail.code=channel_empty`.
+- Nếu extractor trả entries nhưng không tạo được URL video hợp lệ, API trả `502`
+  với `detail.code=invalid_channel_response`. Service không dùng HTTP `200` với
+  danh sách rỗng để biểu thị hai lỗi trên; các lỗi này luôn được chuẩn hóa thành
+  lỗi HTTP có cấu trúc.
 
 ```json
 {

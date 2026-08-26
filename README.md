@@ -40,7 +40,7 @@ Dự án dùng Strategy Pattern cho provider và không lưu file video xuống 
 │   ├── auth.py                 # 🔑 API key/Bearer auth và quota backend
 │   ├── rate_limit.py           # 🚦 Rate limiter RAM theo IP/client_id
 │   ├── api_key_store.py        # 🗃️ Kho API key SQLite tùy chọn
-│   ├── user_agents.py          # 📱 Mobile User-Agent pool cho fallback TikTok channel
+│   ├── user_agents.py          # 📱 Mobile User-Agent pool cho TikTok channel và fallback
 │   ├── ytdlp_options.py        # 🍪 Proxy/cookie options dùng chung cho yt-dlp
 │   ├── lightweight_api.py      # 🔄 Facade tương thích cho service/stream
 │   ├── models.py               # 📋 Pydantic Schemas request & response
@@ -367,6 +367,8 @@ MAX_GLOBAL_BATCH_WORKERS=10
 
 Quota batch được tính theo số URL duy nhất, không chỉ theo số HTTP request. Route
 `/api/channel` public nhận tối đa 30 mục; route backend `/v1/channel` nhận tối đa 1.000.
+Kênh không có video công khai trả `404` với mã `channel_empty`; dữ liệu channel
+không tạo được URL video hợp lệ trả `502` với mã `invalid_channel_response`.
 
 Nếu bật Telegram Bot, phải đặt `TELEGRAM_ADMIN_IDS`. Khi biến này trống, các lệnh
 `/genkey`, `/listkeys` và `/revokekey` bị khóa cho mọi người dùng.

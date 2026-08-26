@@ -593,6 +593,14 @@ def extract_channel(url: str, limit: int = 30) -> dict:
     extract_raw_fn = getattr(_api, "_extract_raw", _extract_raw)
     info = extract_raw_fn(url, flat_playlist=True, limit=limit)
     entries = info.get("entries") or []
+    if not entries:
+        raise ExtractError(
+            "Không tìm thấy video công khai nào trên kênh này",
+            code="channel_empty",
+            status_code=404,
+            detail="Extractor trả về channel nhưng không có entries",
+        )
+
     items: list[dict] = []
     for raw_entry in entries:
         if len(items) >= limit or not isinstance(raw_entry, dict):
@@ -638,6 +646,14 @@ def extract_channel(url: str, limit: int = 30) -> dict:
                 "shares": _number(raw_entry.get("repost_count")),
                 "published_at": _published_at(raw_entry),
             }
+        )
+
+    if not items:
+        raise ExtractError(
+            "Downloader không tạo được URL video hợp lệ từ dữ liệu kênh",
+            code="invalid_channel_response",
+            status_code=502,
+            detail="Channel entries không chứa URL hoặc metadata video hợp lệ",
         )
 
     return {

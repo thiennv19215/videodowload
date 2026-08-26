@@ -141,12 +141,16 @@ sequenceDiagram
     Registry->>Provider: Provider chuyên biệt hoặc GenericProvider
     Provider-->>Registry: Flat playlist entries
     Registry-->>API: Metadata kênh và danh sách item
-    API-->>Client: source, channel_title, count, items
+    API-->>Client: source, channel_title, count, items hoặc lỗi có cấu trúc
 ```
 
 Route public `/api/channel` nhận `limit` 1–30; route backend `/v1/channel` nhận
-`limit` 1–1000. User-Agent mobile ngẫu nhiên chỉ được dùng trong nhánh
-yt-dlp fallback cuối cùng cho URL TikTok; không phải mọi request channel đều xoay User-Agent.
+`limit` 1–1000. Với URL TikTok, User-Agent mobile ngẫu nhiên và các tùy chọn
+proxy/cookie dùng chung được áp dụng cho cả provider channel và nhánh yt-dlp
+fallback. Nếu extractor không trả video công khai, API trả `404` với mã
+`channel_empty`; nếu entries có nhưng không tạo được URL hợp lệ, API trả `502`
+với mã `invalid_channel_response`. Không trả HTTP `200` với `items` rỗng cho
+hai trường hợp lỗi này.
 
 ## 6. Luồng batch
 

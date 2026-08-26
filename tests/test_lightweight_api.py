@@ -11,6 +11,7 @@ import main
 from core.lightweight_api import (
     ExpiringTokenStore,
     ExtractCoordinator,
+    ExtractError,
     UpstreamStreamError,
     extract_batch,
     extract_channel,
@@ -185,6 +186,29 @@ class LightweightApiTests(unittest.TestCase):
             result = extract_channel("https://example.com/channel", 30)
         self.assertEqual(result["count"], 1)
         self.assertEqual(result["items"][0]["url"], "https://www.youtube.com/watch?v=abc123")
+
+    def test_channel_without_entries_is_a_structured_not_found_error(self):
+        with patch(
+            "core.lightweight_api._extract_raw",
+            return_value={"extractor_key": "TikTok", "entries": []},
+        ), self.assertRaises(ExtractError) as raised:
+            extract_channel("https://www.tiktok.com/@missing", 30)
+
+        self.assertEqual(raised.exception.code, "channel_empty")
+        self.assertEqual(raised.exception.status_code, 404)
+
+    def test_channel_with_unusable_entries_is_a_gateway_error(self):
+        raw = {
+            "extractor_key": "TikTok",
+            "entries": [{"id": "123", "title": "Missing URL"}],
+        }
+        with patch("core.lightweight_api._extract_raw", return_value=raw), self.assertRaises(
+            ExtractError
+        ) as raised:
+            extract_channel("https://www.tiktok.com/@creator", 30)
+
+        self.assertEqual(raised.exception.code, "invalid_channel_response")
+        self.assertEqual(raised.exception.status_code, 502)
 
     def test_token_kind_isolated(self):
         store = ExpiringTokenStore()

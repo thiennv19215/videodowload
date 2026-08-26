@@ -150,5 +150,34 @@ class LinkProviderRegistryTests(unittest.TestCase):
         self.assertEqual(result["_link_provider"], "fast")
         self.assertTrue(slow_future.cancelled())
 
+    @patch("yt_dlp.YoutubeDL")
+    @patch(
+        "core.providers.tiktok.get_random_mobile_headers",
+        return_value={"User-Agent": "mobile-test"},
+    )
+    @patch("core.providers.tiktok.apply_ytdlp_access_options")
+    def test_tiktok_channel_uses_shared_access_options(
+        self,
+        apply_access_options,
+        mobile_headers,
+        youtube_dl,
+    ):
+        extractor = Mock()
+        extractor.extract_info.return_value = {
+            "entries": [{"id": "123", "webpage_url": "https://www.tiktok.com/@demo/video/123"}],
+        }
+        youtube_dl.return_value.__enter__.return_value = extractor
+
+        result = SssTikLinkProvider().extract_channel(
+            "https://www.tiktok.com/@demo",
+            limit=2,
+        )
+
+        self.assertEqual(result["entries"][0]["id"], "123")
+        options = youtube_dl.call_args.args[0]
+        self.assertEqual(options["http_headers"], {"User-Agent": "mobile-test"})
+        mobile_headers.assert_called_once_with()
+        apply_access_options.assert_called_once_with(options, "https://www.tiktok.com/@demo")
+
 if __name__ == "__main__":
     unittest.main()

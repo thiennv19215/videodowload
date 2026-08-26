@@ -15,6 +15,8 @@ from core.security import (
     url_matches_hosts,
     validate_public_http_url,
 )
+from core.user_agents import get_random_mobile_headers
+from core.ytdlp_options import apply_ytdlp_access_options
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +258,8 @@ class TikTokProvider(BaseProvider):
             "socket_timeout": max(5, int(os.getenv("EXTRACT_SOCKET_TIMEOUT_SECONDS", "15"))),
             "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
         }
+        options["http_headers"] = get_random_mobile_headers()
+        apply_ytdlp_access_options(options, url)
         try:
             with yt_dlp.YoutubeDL(options) as ydl:
                 info = ydl.extract_info(url, download=False)
