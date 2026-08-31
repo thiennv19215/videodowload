@@ -393,6 +393,19 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
     )
     selected = selected[: max(1, int(os.getenv("MAX_EXTRACT_FORMATS", "30")))]
 
+    # Facebook commonly exposes its highest quality renditions as separate
+    # video and audio streams. Keep the direct/progressive formats untouched,
+    # but pair every video-only rendition with the best available audio so the
+    # delivery layer can mux both tracks into one downloadable MP4.
+    source_platform = detect_video_platform(
+        str(info.get("_source_url") or info.get("webpage_url") or "")
+    )
+    best_audio = None
+    if source_platform == "facebook":
+        audio_candidates = [item for item in grouped.values() if _format_kind(item) == "audio"]
+        if audio_candidates:
+            best_audio = max(audio_candidates, key=_format_score)
+
     formats: list[dict] = []
     validated_media_hosts: set[tuple[str, str, int | None]] = set()
     for item in selected:
@@ -410,44 +423,62 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
         ext = str(item.get("ext") or "bin").lower()
         height = _number(item.get("height"))
         abr = _number(item.get("abr"))
+        merge_audio = kind == "video_only" and best_audio is not None
+        audio_url = str(best_audio.get("url") or "") if best_audio else ""
         if kind == "audio":
             label = f"Audio {abr}kbps" if abr else "Audio"
             public_type = "audio"
         else:
             label = f"{height}p" if height else str(item.get("format_note") or "Video")
-            if kind == "video_only":
+            if kind == "video_only" and not merge_audio:
                 label += " (video only)"
             public_type = "video"
 
+        output_ext = "mp4" if merge_audio else ext
+        common_headers = info.get("http_headers") or {}
         token = token_store.issue(
             "stream",
             {
                 "url": item["url"],
+                "audio_url": audio_url if merge_audio else "",
                 "source_url": str(
                     info.get("_source_url") or info.get("webpage_url") or ""
                 ),
                 "provider": str(info.get("_link_provider") or "yt-dlp"),
                 "headers": {
-                    **(info.get("http_headers") or {}),
+                    **common_headers,
                     **(item.get("http_headers") or {}),
                 },
+                "audio_headers": {
+                    **common_headers,
+                    **((best_audio or {}).get("http_headers") or {}),
+                },
                 "title": str(info.get("title") or "download"),
-                "ext": ext,
+                "ext": output_ext,
             },
         )
         formats.append(
             {
                 "label": label,
                 "type": public_type,
-                "ext": ext,
-                "filesize": _number(item.get("filesize"))
-                or _number(item.get("filesize_approx")),
+                "ext": output_ext,
+                "filesize": (
+                    (_number(item.get("filesize")) or _number(item.get("filesize_approx")) or 0)
+                    + (
+                        _number((best_audio or {}).get("filesize"))
+                        or _number((best_audio or {}).get("filesize_approx"))
+                        or 0
+                    )
+                    if merge_audio
+                    else _number(item.get("filesize")) or _number(item.get("filesize_approx"))
+                )
+                or None,
                 "download_url": f"{base_url}{stream_path}?t={quote(token)}",
                 "stream_url": f"{base_url}{stream_path}?t={quote(token)}",
                 "format_id": str(item.get("format_id") or ""),
                 "height": height,
                 "has_video": kind in {"combined", "video_only"},
-                "has_audio": kind in {"combined", "audio"},
+                "has_audio": kind in {"combined", "audio"} or merge_audio,
             }
         )
     return formats

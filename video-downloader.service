@@ -8,6 +8,7 @@ User=www-data
 Group=www-data
 WorkingDirectory=/var/www/video_downloader_service
 EnvironmentFile=/var/www/video_downloader_service/.env
+Environment=MERGE_TEMP_DIR=/var/lib/video-downloader
 StateDirectory=video-downloader
 StateDirectoryMode=0700
 ReadWritePaths=/var/lib/video-downloader

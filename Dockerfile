@@ -8,10 +8,11 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     XDG_CACHE_HOME=/tmp/.cache
 
-# Cài đặt các công cụ hệ thống tối thiểu: curl & ca-certificates (Không cần ffmpeg)
+# Cài đặt FFmpeg để ghép các luồng hình/tiếng rời của Facebook.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 # Thiết lập thư mục làm việc

@@ -37,6 +37,7 @@ services:
       PUBLIC_STREAM_RATE_LIMIT_PER_MINUTE: "120"
       MAX_GLOBAL_BATCH_WORKERS: "20"
     volumes:
+      - merge-cache:/app/downloads
       - ./state:/app/state
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
@@ -67,3 +68,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  merge-cache:

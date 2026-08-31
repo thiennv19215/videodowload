@@ -168,13 +168,21 @@ sequenceDiagram
     participant API as Stream route
     participant Store as Delivery token store
     participant CDN as Upstream CDN
+    participant FFmpeg as FFmpeg (Facebook tách luồng)
 
     Client->>API: GET /v1/stream?t=TOKEN + Range tùy chọn
     API->>Store: Lấy URL + headers, ghi nhận lượt dùng
     Store-->>API: Media descriptor
-    API->>CDN: GET, chuyển tiếp Range
-    CDN-->>API: 200 hoặc 206
-    API-->>Client: StreamingResponse + Content-Disposition
+    alt Format trực tiếp đã có tiếng
+        API->>CDN: GET, chuyển tiếp Range
+        CDN-->>API: 200 hoặc 206
+        API-->>Client: StreamingResponse + Content-Disposition
+    else Facebook có video/audio rời
+        API->>CDN: Tải video và audio vào vùng tạm có giới hạn
+        API->>FFmpeg: Ghép thành MP4
+        FFmpeg-->>API: File có cả hình và tiếng
+        API-->>Client: StreamingResponse và xóa file tạm khi đóng
+    end
 ```
 
 Stream proxy có các lớp giới hạn:

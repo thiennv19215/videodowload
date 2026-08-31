@@ -12,7 +12,7 @@ Dịch vụ độc lập chuyên bóc metadata và stream proxy video từ **Tik
 2. **Fallback theo nền tảng:** TikTok thử SSSTik trước rồi fallback sang `GenericProvider`/yt-dlp; Facebook, YouTube và Douyin có provider riêng trước fallback tổng quát.
 3. **Proxy/cookie tùy chọn:** dùng `YTDLP_PROXY`, `YTDLP_COOKIES_FILE` hoặc `YOUTUBE_COOKIES_FILE`. Service không tự xoay Elastic IP hay gọi webhook đổi proxy.
 4. **Quét kênh và batch:** hỗ trợ channel/profile/playlist và tối đa 50 URL trong một request batch.
-5. **Zero-video-disk:** stream từ upstream về client, không tải trước hay ghép FFmpeg; trạng thái API key động có thể lưu trong SQLite.
+5. **Proxy trực tiếp + ghép Facebook:** format đã có tiếng được stream trực tiếp; format Facebook tách luồng được ghép bằng FFmpeg trong vùng tạm và xóa ngay sau khi gửi.
 
 ---
 
@@ -210,7 +210,7 @@ URL ngắn thuộc backend dạng `/api/stream?t=...`; URL CDN/provider gốc kh
 trong response. Mỗi phần tử trong `formats` có `download_url` và `stream_url` cùng
 trỏ tới backend để client chọn chất lượng. Khi người dùng GET URL này, VPS proxy video
 theo luồng, chuyển tiếp header `Range`, trả `200/206` và `Content-Disposition:
-attachment`. VPS không tải trước, không ghép FFmpeg và không lưu video.
+attachment`. VPS chỉ tạo file tạm khi cần ghép luồng hình/tiếng rời của Facebook và tự xóa sau khi truyền xong.
 
 Ví dụ response rút gọn:
 
@@ -298,7 +298,7 @@ PUBLIC_RATE_LIMIT_PER_MINUTE=60
 
 ### Chạy với Docker Compose
  
-Hệ thống sử dụng `Dockerfile` siêu nhẹ (Zero FFmpeg, ~120MB) và khởi chạy hoàn toàn tự động qua `docker-compose.yml`:
+Hệ thống sử dụng `Dockerfile` có FFmpeg để ghép các luồng Facebook rời và khởi chạy hoàn toàn tự động qua `docker-compose.yml`:
  
 ```bash
 docker compose up -d --build
@@ -383,8 +383,9 @@ sudo chmod 640 /var/www/video_downloader_service/.env
 Systemd tự tạo `/var/lib/video-downloader` với owner `www-data`. Để bật kho API key
 SQLite trong chế độ này, đặt `API_KEY_DB_PATH=/var/lib/video-downloader/api_keys.sqlite3`.
 
-`MAX_DOWNLOAD_MB` giới hạn kích thước upstream mà stream proxy chấp nhận. API không
-nhận `dest_dir` hoặc `custom_filename` vì service không lưu file video.
+`MAX_DOWNLOAD_MB` giới hạn tổng kích thước upstream mà stream proxy/luồng ghép chấp
+nhận. API không nhận `dest_dir` hoặc `custom_filename`; file ghép chỉ tồn tại tạm thời
+trong `MERGE_TEMP_DIR` và được xóa khi response đóng.
 
 ### Cloudflare Tunnel trên VPS
 

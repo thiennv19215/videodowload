@@ -1,5 +1,6 @@
 import io
 import os
+import tempfile
 import threading
 import time
 import unittest
@@ -7,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
+import core.stream as stream_module
 import main
 from core.lightweight_api import (
     ExpiringTokenStore,
@@ -58,6 +60,32 @@ VIDEO_INFO = {
             "acodec": "mp4a",
             "abr": 128,
             "filesize": 5,
+        },
+    ],
+}
+
+FACEBOOK_SPLIT_INFO = {
+    **VIDEO_INFO,
+    "webpage_url": "https://www.facebook.com/reel/123",
+    "extractor_key": "Facebook",
+    "formats": [
+        {
+            "format_id": "dash-video",
+            "url": "https://cdn.example.com/video.mp4",
+            "ext": "mp4",
+            "height": 1080,
+            "vcodec": "avc1",
+            "acodec": "none",
+            "filesize": 100,
+        },
+        {
+            "format_id": "dash-audio",
+            "url": "https://cdn.example.com/audio.m4a",
+            "ext": "m4a",
+            "vcodec": "none",
+            "acodec": "mp4a",
+            "abr": 128,
+            "filesize": 20,
         },
     ],
 }
@@ -155,6 +183,60 @@ class LightweightApiTests(unittest.TestCase):
         self.assertEqual(validated.user.username, "demo-author")
         token = result["formats"][0]["download_url"].split("t=", 1)[1]
         self.assertEqual(stream_target(token)["url"], "https://example.com/video.mp4")
+
+    def test_facebook_video_only_format_is_paired_with_audio(self):
+        with patch("core.lightweight_api._extract_raw", return_value=FACEBOOK_SPLIT_INFO), patch(
+            "core.service.validate_public_http_url",
+            side_effect=lambda value, resolve_dns=False: value,
+        ):
+            result = extract_video(
+                "https://www.facebook.com/reel/123", "https://api.example"
+            )
+
+        video_format = next(item for item in result["formats"] if item["type"] == "video")
+        self.assertEqual(video_format["label"], "1080p")
+        self.assertEqual(video_format["ext"], "mp4")
+        self.assertTrue(video_format["has_video"])
+        self.assertTrue(video_format["has_audio"])
+        self.assertEqual(result["download_url"], video_format["download_url"])
+        token = video_format["download_url"].split("t=", 1)[1]
+        payload = stream_target(token)
+        self.assertEqual(payload["url"], "https://cdn.example.com/video.mp4")
+        self.assertEqual(payload["audio_url"], "https://cdn.example.com/audio.m4a")
+
+    def test_merged_proxy_returns_mp4_and_removes_temporary_files(self):
+        def fake_download(_url, _headers, destination, _remaining_bytes):
+            with open(destination, "wb") as output:
+                output.write(b"track")
+            return 5
+
+        def fake_ffmpeg(command, **_kwargs):
+            with open(command[-1], "wb") as output:
+                output.write(b"merged-media")
+            return Mock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as merge_root, patch.dict(
+            os.environ, {"MERGE_TEMP_DIR": merge_root}
+        ), patch.object(
+            stream_module, "_download_merge_input", side_effect=fake_download
+        ), patch.object(stream_module.subprocess, "run", side_effect=fake_ffmpeg) as run:
+            response, status, headers = stream_module._open_merged_proxy(
+                {
+                    "url": "https://cdn.example.com/video.mp4",
+                    "audio_url": "https://cdn.example.com/audio.m4a",
+                    "title": "Facebook demo",
+                }
+            )
+            merge_dir = response._temp_dir
+            body = b"".join(iter_stream_proxy(response))
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"merged-media")
+        self.assertEqual(headers["Content-Type"], "video/mp4")
+        self.assertFalse(os.path.exists(merge_dir))
+        command = run.call_args.args[0]
+        self.assertIn("-map", command)
+        self.assertIn("1:a:0", command)
 
     def test_batch_extracts_without_downloading_files(self):
         direct = {

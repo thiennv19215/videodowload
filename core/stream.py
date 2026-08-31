@@ -3,11 +3,14 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Generator
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, build_opener
@@ -39,6 +42,29 @@ class UpstreamStreamError(RuntimeError):
     def __init__(self, message: str, status_code: int = 502) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+class _TemporaryMergedFile:
+    """Binary response wrapper that removes merge artifacts on close."""
+
+    def __init__(self, path: str, temp_dir: str, headers: dict[str, str]) -> None:
+        # The handle intentionally remains open until StreamingResponse finishes.
+        self._file = open(path, "rb")  # noqa: SIM115
+        self._temp_dir = temp_dir
+        self.headers = headers
+        self.status = 200
+
+    def read(self, size: int = -1) -> bytes:
+        return self._file.read(size)
+
+    def close(self) -> None:
+        try:
+            self._file.close()
+        finally:
+            shutil.rmtree(self._temp_dir, ignore_errors=True)
+
+    def getcode(self) -> int:
+        return self.status
 
 
 # ==============================================================================
@@ -221,16 +247,145 @@ def _allowed_upstream_headers(headers: dict, range_header: str | None) -> dict:
     return allowed
 
 
+def _download_merge_input(
+    url: str,
+    headers: dict,
+    destination: str,
+    remaining_bytes: int,
+) -> int:
+    """Download one validated media track while enforcing the shared size cap."""
+    media_url = validate_public_http_url(url, resolve_dns=True)
+    opener = build_opener(PublicNetworkRedirectHandler())
+    request = Request(media_url, headers=_allowed_upstream_headers(headers, None))
+    try:
+        response = opener.open(
+            request,
+            timeout=max(5, int(os.getenv("STREAM_UPSTREAM_TIMEOUT_SECONDS", "30"))),
+        )
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        raise UpstreamStreamError(
+            "Không thể tải luồng Facebook để ghép", status_code=502
+        ) from exc
+
+    written = 0
+    try:
+        raw_length = str(response.headers.get("Content-Length") or "")
+        if raw_length.isdigit() and int(raw_length) > remaining_bytes:
+            raise DownloadTooLargeError("Video và âm thanh vượt quá giới hạn dung lượng")
+        with open(destination, "wb") as output:
+            while True:
+                chunk = response.read(256 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > remaining_bytes:
+                    raise DownloadTooLargeError("Video và âm thanh vượt quá giới hạn dung lượng")
+                output.write(chunk)
+    finally:
+        response.close()
+    return written
+
+
+def _open_merged_proxy(payload: dict) -> tuple[BinaryIO, int, dict]:
+    """Download separate Facebook tracks and mux them into one MP4."""
+    merge_root = os.getenv("MERGE_TEMP_DIR", "downloads").strip() or "downloads"
+    os.makedirs(merge_root, exist_ok=True)
+    temp_dir = tempfile.mkdtemp(prefix="facebook-merge-", dir=merge_root)
+    video_path = os.path.join(temp_dir, "video")
+    audio_path = os.path.join(temp_dir, "audio")
+    output_path = os.path.join(temp_dir, "merged.mp4")
+    try:
+        byte_limit = max_download_bytes()
+        video_bytes = _download_merge_input(
+            payload["url"], payload.get("headers") or {}, video_path, byte_limit
+        )
+        _download_merge_input(
+            payload["audio_url"],
+            payload.get("audio_headers") or {},
+            audio_path,
+            byte_limit - video_bytes,
+        )
+        command = [
+            os.getenv("FFMPEG_BINARY", "ffmpeg"),
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            video_path,
+            "-i",
+            audio_path,
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            "-shortest",
+            output_path,
+        ]
+        try:
+            subprocess.run(
+                command,
+                check=True,
+                capture_output=True,
+                timeout=max(30, int(os.getenv("FFMPEG_MERGE_TIMEOUT_SECONDS", "900"))),
+            )
+        except FileNotFoundError as exc:
+            raise UpstreamStreamError("Máy chủ chưa cài FFmpeg để ghép âm thanh", status_code=503) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise UpstreamStreamError("Ghép video Facebook quá thời gian cho phép", status_code=504) from exc
+        except subprocess.CalledProcessError as exc:
+            error_output = exc.stderr or b""
+            if isinstance(error_output, bytes):
+                error_output = error_output.decode(errors="replace")
+            logger.warning("ffmpeg merge failed error=%s", str(error_output)[-500:])
+            raise UpstreamStreamError(
+                "Không thể ghép hình và tiếng Facebook", status_code=502
+            ) from exc
+
+        output_size = os.path.getsize(output_path)
+        if output_size <= 0:
+            raise UpstreamStreamError("File Facebook sau khi ghép không hợp lệ", status_code=502)
+        if output_size > byte_limit:
+            raise DownloadTooLargeError("Video sau khi ghép vượt quá giới hạn dung lượng")
+        ascii_name, utf8_name = _safe_attachment_name(payload.get("title") or "video", "mp4")
+        headers = {
+            "Content-Type": "video/mp4",
+            "Content-Length": str(output_size),
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_name}"; '
+                f"filename*=UTF-8''{quote(utf8_name)}"
+            ),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Access-Control-Expose-Headers": "Content-Disposition, Content-Length",
+        }
+        merged = _TemporaryMergedFile(output_path, temp_dir, headers)
+        return cast(BinaryIO, merged), 200, headers
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+
 def open_stream_proxy(
     token: str,
     range_header: str | None = None,
 ) -> tuple[BinaryIO, int, dict]:
-    """Mở kết nối tới upstream và chuẩn bị headers cho StreamingResponse (Zero Disk IO)."""
+    """Open a direct upstream stream or a temporary merged Facebook file."""
     import core.lightweight_api as _api
     validate_fn = getattr(_api, "validate_public_http_url", validate_public_http_url)
     opener_fn = getattr(_api, "build_opener", build_opener)
 
     payload = stream_target(token)
+    if payload.get("audio_url"):
+        if range_header:
+            logger.debug("Ignoring Range header while generating merged Facebook media")
+        return _open_merged_proxy(payload)
     opener = opener_fn(PublicNetworkRedirectHandler())
     response: Any = None
     for attempt in range(2):
