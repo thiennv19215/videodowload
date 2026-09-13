@@ -76,21 +76,39 @@ def main() -> None:
     if not public_ip:
         raise RuntimeError("EC2 instance does not have a public IP")
 
-    ssh_dir = Path.home() / ".ssh"
-    public_key_path = ssh_dir / "id_rsa.pub"
-    private_key_path = ssh_dir / "id_rsa"
-    if not public_key_path.is_file() or not private_key_path.is_file():
-        raise RuntimeError("~/.ssh/id_rsa and id_rsa.pub are required")
+    ssh_key_env = os.getenv("DEPLOY_SSH_KEY", "").strip()
+    candidate_keys = [
+        Path(ssh_key_env) if ssh_key_env else None,
+        Path(r"C:\Users\nguye\Documents\aws\vps1-key.pem"),
+        Path.home() / ".ssh" / "vps1-key.pem",
+        Path.home() / ".ssh" / "vps1.pem",
+        Path.home() / ".ssh" / "id_rsa",
+    ]
+    private_key_path = next((p for p in candidate_keys if p and p.is_file()), None)
+    if not private_key_path:
+        raise RuntimeError("No suitable SSH private key found for deployment (~/.ssh/id_rsa or vps1-key.pem)")
+
+    candidate_pubs = [
+        private_key_path.with_suffix(".pub"),
+        Path(str(private_key_path) + ".pub"),
+        Path.home() / ".ssh" / "id_rsa.pub",
+    ]
+    public_key_path = next((p for p in candidate_pubs if p and p.is_file()), None)
 
     eic = boto3.client("ec2-instance-connect", region_name=REGION)
 
     def authorize_ssh() -> None:
-        eic.send_ssh_public_key(
-            InstanceId=INSTANCE_ID,
-            InstanceOSUser=SSH_USER,
-            SSHPublicKey=public_key_path.read_text(encoding="utf-8").strip(),
-            AvailabilityZone=availability_zone,
-        )
+        if not public_key_path:
+            return
+        try:
+            eic.send_ssh_public_key(
+                InstanceId=INSTANCE_ID,
+                InstanceOSUser=SSH_USER,
+                SSHPublicKey=public_key_path.read_text(encoding="utf-8").strip(),
+                AvailabilityZone=availability_zone,
+            )
+        except Exception as exc:
+            print(f"[*] EC2 Instance Connect notice: {exc}. Continuing with direct key authorization.")
 
     release_dir = f"{REMOTE_BASE}/releases/{revision}"
     remote_archive = f"/tmp/video-downloader-{revision}.tar.gz"

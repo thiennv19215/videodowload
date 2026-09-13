@@ -15,14 +15,22 @@ import { Button } from "@/components/ui/button";
 import { detectPlatform } from "@/lib/api-client";
 import { toast } from "sonner";
 
+export type FormatFilterType = "all" | "video" | "audio";
+
 interface HeroDownloaderProps {
   onExtract: (url: string) => Promise<void>;
   isLoading: boolean;
+  activeFilter: FormatFilterType;
+  onFilterChange: (filter: FormatFilterType) => void;
 }
 
-export function HeroDownloader({ onExtract, isLoading }: HeroDownloaderProps) {
+export function HeroDownloader({
+  onExtract,
+  isLoading,
+  activeFilter,
+  onFilterChange,
+}: HeroDownloaderProps) {
   const [url, setUrl] = useState("");
-  const [selectedFormat, setSelectedFormat] = useState<"mp4" | "mp3" | "split">("mp4");
 
   const detected = detectPlatform(url);
 
@@ -147,41 +155,41 @@ export function HeroDownloader({ onExtract, isLoading }: HeroDownloaderProps) {
           {/* Format Options Strip & Status */}
           <div className="flex flex-wrap items-center justify-between px-3 pt-2 pb-1 gap-2 text-[12px] text-neutral-500">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-neutral-400 mr-1">Định dạng:</span>
+              <span className="text-neutral-400 mr-1">Bộ lọc:</span>
               <button
                 type="button"
-                onClick={() => setSelectedFormat("mp4")}
+                onClick={() => onFilterChange("all")}
                 className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer ${
-                  selectedFormat === "mp4"
-                    ? "bg-black text-white"
+                  activeFilter === "all"
+                    ? "bg-black text-white shadow-sm"
                     : "bg-[#f3f3f4] text-neutral-700 hover:bg-neutral-200/80"
                 }`}
               >
-                <Video className="w-3 h-3" /> MP4 HD/4K
+                Tất cả định dạng
               </button>
 
               <button
                 type="button"
-                onClick={() => setSelectedFormat("mp3")}
+                onClick={() => onFilterChange("video")}
                 className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer ${
-                  selectedFormat === "mp3"
-                    ? "bg-black text-white"
+                  activeFilter === "video"
+                    ? "bg-black text-white shadow-sm"
                     : "bg-[#f3f3f4] text-neutral-700 hover:bg-neutral-200/80"
                 }`}
               >
-                <Music className="w-3 h-3" /> MP3 320kbps
+                <Video className="w-3 h-3" /> Chỉ Video (MP4)
               </button>
 
               <button
                 type="button"
-                onClick={() => setSelectedFormat("split")}
+                onClick={() => onFilterChange("audio")}
                 className={`px-3 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer ${
-                  selectedFormat === "split"
-                    ? "bg-black text-white"
+                  activeFilter === "audio"
+                    ? "bg-black text-white shadow-sm"
                     : "bg-[#f3f3f4] text-neutral-700 hover:bg-neutral-200/80"
                 }`}
               >
-                <Activity className="w-3 h-3" /> Tách nhạc
+                <Music className="w-3 h-3" /> Chỉ Âm thanh (MP3)
               </button>
             </div>
 
@@ -189,9 +197,9 @@ export function HeroDownloader({ onExtract, isLoading }: HeroDownloaderProps) {
               <span className="uppercase font-mono font-medium px-2 py-0.5 rounded bg-neutral-100 text-neutral-700">
                 {detected}
               </span>
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5 text-neutral-600 font-medium">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                Máy chủ phản hồi 0.2s
+                Hệ thống trực tuyến
               </span>
             </div>
           </div>

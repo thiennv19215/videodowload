@@ -1,30 +1,75 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Download,
   Play,
   ExternalLink,
   Video,
   Share2,
+  X,
+  Music,
+  CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { VideoExtractResult, MediaFormat } from "@/types/video";
 import { formatBytes, formatDuration } from "@/lib/api-client";
 import { toast } from "sonner";
+import { FormatFilterType } from "@/components/hero-downloader";
 
 interface ResultCardProps {
   result: VideoExtractResult;
+  initialFilter?: FormatFilterType;
 }
 
-export function ResultCard({ result }: ResultCardProps) {
+export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
   const [playingPreview, setPlayingPreview] = useState(false);
+  const [activeTab, setActiveTab] = useState<FormatFilterType>(initialFilter);
+
+  // Sync with initialFilter if changed from parent
+  useEffect(() => {
+    setActiveTab(initialFilter);
+  }, [initialFilter]);
+
+  const videoFormats = (result.formats || []).filter((f) => f.type === "video" || f.has_video);
+  const audioFormats = (result.formats || []).filter((f) => f.type === "audio" || (!f.has_video && f.has_audio));
+
+  // Determine highest resolution available
+  const maxResolutionFormat = videoFormats.reduce<MediaFormat | null>((prev, curr) => {
+    if (!prev) return curr;
+    return (curr.height || 0) > (prev.height || 0) ? curr : prev;
+  }, null);
+
+  const resolutionBadge = maxResolutionFormat?.height
+    ? maxResolutionFormat.height >= 2160
+      ? "4K UHD"
+      : maxResolutionFormat.height >= 1080
+      ? "1080p Full HD"
+      : `${maxResolutionFormat.height}p HD`
+    : videoFormats.length > 0
+    ? "Video Gốc"
+    : "Chỉ Âm Thanh";
+
+  // Filtered formats based on active tab
+  const displayedFormats = (result.formats || []).filter((f) => {
+    const isAudio = f.type === "audio" || (!f.has_video && f.has_audio);
+    if (activeTab === "video") return !isAudio;
+    if (activeTab === "audio") return isAudio;
+    return true;
+  });
 
   const handleDownload = (format: MediaFormat) => {
     if (format.download_url && format.download_url !== "#") {
-      toast.success(`Đang mở liên kết tải ${format.label || format.ext}`);
-      window.open(format.download_url, "_blank");
+      toast.success(`Đang mở tải ${format.label || format.ext}`);
+      const a = document.createElement("a");
+      a.href = format.download_url;
+      a.download = "";
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
     } else {
       toast.error(`Liên kết tải ${format.label || format.ext.toUpperCase()} không khả dụng`);
     }
@@ -37,24 +82,32 @@ export function ResultCard({ result }: ResultCardProps) {
     }
   };
 
+  const durationSec = result.execution_time_ms
+    ? `${(result.execution_time_ms / 1000).toFixed(2)}s`
+    : "< 1s";
+
   return (
-    <section className="w-full max-w-[1140px] mx-auto px-6 pb-16">
+    <section id="result-section" className="w-full max-w-[1140px] mx-auto px-6 pb-16">
       <div className="w-full bg-white rounded-2xl p-6 sm:p-8 shadow-[0_4px_30px_rgba(0,0,0,0.05)] border border-neutral-200/80 transition-all">
         {/* Card Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-5 mb-6 border-b border-neutral-100">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
             <span className="text-[12px] font-medium uppercase tracking-wider text-neutral-700">
               Đã Phân Tích Dữ Liệu Thành Công
             </span>
           </div>
-          <div className="flex items-center gap-3 text-[12px] font-mono text-neutral-400">
+          <div className="flex items-center gap-3 text-[12px] font-mono text-neutral-500">
+            {result.video_id && (
+              <>
+                <span>
+                  ID: <strong className="text-neutral-800 font-medium">#{result.video_id}</strong>
+                </span>
+                <span>•</span>
+              </>
+            )}
             <span>
-              Mã: <strong className="text-neutral-800 font-medium">#{result.video_id || "VLX-8921"}</strong>
-            </span>
-            <span>•</span>
-            <span>
-              Thời gian: <strong className="text-neutral-800 font-medium">0.38s</strong>
+              Thời gian xử lý: <strong className="text-neutral-800 font-medium">{durationSec}</strong>
             </span>
           </div>
         </div>
@@ -62,50 +115,90 @@ export function ResultCard({ result }: ResultCardProps) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Thumbnail & Video Metadata */}
           <div className="lg:col-span-5 flex flex-col gap-4">
-            <div className="relative rounded-xl overflow-hidden group bg-neutral-100 border border-neutral-200/70 aspect-[16/10]">
-              {result.thumbnail ? (
-                <img
-                  src={result.thumbnail}
-                  alt={result.title}
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center bg-neutral-200 text-neutral-500">
-                  <Video className="w-12 h-12 stroke-[1.5]" />
+            {playingPreview ? (
+              <div className="relative rounded-xl overflow-hidden bg-black aspect-[16/10] flex items-center justify-center shadow-inner border border-neutral-800">
+                <video
+                  controls
+                  autoPlay
+                  playsInline
+                  src={result.stream_url}
+                  className="w-full h-full object-contain"
+                >
+                  Trình duyệt không hỗ trợ xem trước video.
+                </video>
+                <button
+                  type="button"
+                  onClick={() => setPlayingPreview(false)}
+                  className="absolute top-2 right-2 bg-black/80 hover:bg-black text-white rounded-full p-1.5 backdrop-blur-md transition-all shadow-md z-10 cursor-pointer"
+                  title="Đóng phát thử"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <div className="relative rounded-xl overflow-hidden group bg-neutral-100 border border-neutral-200/70 aspect-[16/10]">
+                {result.thumbnail ? (
+                  <img
+                    src={result.thumbnail}
+                    alt={result.title}
+                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center bg-neutral-200 text-neutral-500">
+                    <Video className="w-12 h-12 stroke-[1.5]" />
+                  </div>
+                )}
+
+                {/* Play Preview Overlay Button */}
+                {result.stream_url && (
+                  <div
+                    onClick={() => setPlayingPreview(true)}
+                    className="absolute inset-0 bg-black/20 group-hover:bg-black/10 transition-colors flex items-center justify-center cursor-pointer"
+                    title="Bấm để phát xem trước"
+                  >
+                    <div className="w-12 h-12 rounded-full bg-white/95 backdrop-blur-md flex items-center justify-center text-black shadow-lg transition-transform group-hover:scale-110">
+                      <Play className="w-5 h-5 fill-black translate-x-0.5" />
+                    </div>
+                  </div>
+                )}
+
+                <div className="absolute top-3 left-3 bg-black/75 backdrop-blur-md px-2.5 py-0.5 rounded-full text-[11px] font-medium text-white flex items-center gap-1 shadow-sm">
+                  <span>{resolutionBadge}</span>
                 </div>
-              )}
 
-              <div
-                onClick={() => setPlayingPreview(!playingPreview)}
-                className="absolute inset-0 bg-black/20 group-hover:bg-black/10 transition-colors flex items-center justify-center cursor-pointer"
-              >
-                <div className="w-12 h-12 rounded-full bg-white/90 backdrop-blur-md flex items-center justify-center text-black shadow-md transition-transform group-hover:scale-110">
-                  <Play className="w-5 h-5 fill-black translate-x-0.5" />
-                </div>
+                {result.duration ? (
+                  <div className="absolute bottom-3 right-3 bg-black/75 backdrop-blur-md px-2 py-0.5 rounded-full font-mono text-[11px] text-white shadow-sm">
+                    {formatDuration(result.duration)}
+                  </div>
+                ) : null}
               </div>
-
-              <div className="absolute top-3 left-3 bg-black/70 backdrop-blur-md px-2.5 py-0.5 rounded-full text-[11px] font-medium text-white flex items-center gap-1">
-                <span>1080p Original</span>
-              </div>
-
-              <div className="absolute bottom-3 right-3 bg-black/70 backdrop-blur-md px-2 py-0.5 rounded-full font-mono text-[11px] text-white">
-                {formatDuration(result.duration)}
-              </div>
-            </div>
+            )}
 
             <div className="flex flex-col gap-1.5 px-1">
               <h3 className="font-semibold text-[15px] sm:text-[16px] text-neutral-900 leading-snug">
-                {result.title}
+                {result.title || "Video không có tiêu đề"}
               </h3>
               <div className="flex flex-wrap items-center gap-2 text-neutral-500 text-[12px] pt-1">
-                <span className="font-medium text-neutral-800">
-                  {result.author || result.user?.display_name || "@creator"}
-                </span>
-                <span>•</span>
-                <span>
-                  {result.views ? `${(result.views / 1000000).toFixed(1)}M Lượt xem` : "Lượt xem cao"}
-                </span>
-                <span>•</span>
+                {(result.author || result.user?.display_name) && (
+                  <>
+                    <span className="font-medium text-neutral-800">
+                      {result.author || result.user?.display_name}
+                    </span>
+                    <span>•</span>
+                  </>
+                )}
+                {result.views !== undefined && result.views !== null && (
+                  <>
+                    <span>
+                      {result.views >= 1000000
+                        ? `${(result.views / 1000000).toFixed(1)}M lượt xem`
+                        : result.views >= 1000
+                        ? `${(result.views / 1000).toFixed(1)}K lượt xem`
+                        : `${result.views} lượt xem`}
+                    </span>
+                    <span>•</span>
+                  </>
+                )}
                 <Badge variant="secondary" className="text-[10px] font-mono uppercase px-2 py-0">
                   {result.platform}
                 </Badge>
@@ -140,30 +233,69 @@ export function ResultCard({ result }: ResultCardProps) {
 
           {/* Download Options List */}
           <div className="lg:col-span-7 flex flex-col gap-3">
-            <div className="flex items-center justify-between pb-1">
-              <span className="font-semibold text-[14px] text-neutral-900">
-                Tùy Chọn Tải Xuống Sẵn Có
-              </span>
-              <span className="text-[11px] font-mono text-neutral-500 bg-neutral-100 px-2 py-0.5 rounded-full">
-                Máy chủ Tokyo-01
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-[14px] text-neutral-900">
+                  Tùy Chọn Tải Xuống
+                </span>
+                <span className="text-[11px] text-neutral-400">
+                  ({displayedFormats.length} định dạng)
+                </span>
+              </div>
+
+              {/* Format Filter Tabs inside Result Card */}
+              <div className="flex items-center gap-1 bg-neutral-100 p-0.5 rounded-lg text-[11px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("all")}
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                    activeTab === "all"
+                      ? "bg-white text-neutral-900 shadow-sm"
+                      : "text-neutral-600 hover:text-neutral-900"
+                  }`}
+                >
+                  Tất cả
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("video")}
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
+                    activeTab === "video"
+                      ? "bg-white text-neutral-900 shadow-sm"
+                      : "text-neutral-600 hover:text-neutral-900"
+                  }`}
+                >
+                  <Video className="w-3 h-3" /> Video ({videoFormats.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("audio")}
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
+                    activeTab === "audio"
+                      ? "bg-white text-neutral-900 shadow-sm"
+                      : "text-neutral-600 hover:text-neutral-900"
+                  }`}
+                >
+                  <Music className="w-3 h-3" /> Âm thanh ({audioFormats.length})
+                </button>
+              </div>
             </div>
 
-            {/* Video Formats */}
-            {result.formats && result.formats.length > 0 ? (
-              result.formats.map((format, index) => {
+            {/* Video Formats List */}
+            {displayedFormats.length > 0 ? (
+              displayedFormats.map((format, index) => {
                 const isPrimary = index === 0;
-                const is4K = (format.height && format.height >= 2160) || format.label.includes("4K");
+                const is4K = (format.height && format.height >= 2160) || (format.label || "").includes("4K");
                 const isAudio = format.type === "audio" || (!format.has_video && format.has_audio);
 
                 return (
                   <div
-                    key={index}
+                    key={format.format_id || index}
                     className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-[#f9f9f9] border border-neutral-200/70 hover:border-neutral-300 transition-all gap-3"
                   >
                     <div className="flex items-center gap-3">
                       <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center font-mono text-[12px] font-semibold ${
+                        className={`w-9 h-9 rounded-lg flex items-center justify-center font-mono text-[12px] font-semibold shrink-0 ${
                           isPrimary
                             ? "bg-black text-white"
                             : "bg-white border border-neutral-200 text-neutral-800"
@@ -177,11 +309,11 @@ export function ResultCard({ result }: ResultCardProps) {
                             {format.label || (isAudio ? "Audio Track" : `${format.height || 1080}p Video`)}
                           </span>
                           <span className="bg-neutral-200 text-neutral-800 text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase">
-                            {isAudio ? "Lossless" : is4K ? "Sắc nét nhất" : "Không Logo"}
+                            {isAudio ? "Âm Thanh" : is4K ? "4K UHD" : format.has_audio ? "Hình & Tiếng" : "Chỉ Video"}
                           </span>
                         </div>
                         <span className="text-[12px] text-neutral-500">
-                          {format.ext.toUpperCase()} • {formatBytes(format.filesize)} • Tốc độ cao
+                          {format.ext.toUpperCase()} • {formatBytes(format.filesize)}
                         </span>
                       </div>
                     </div>
@@ -189,21 +321,21 @@ export function ResultCard({ result }: ResultCardProps) {
                     <Button
                       onClick={() => handleDownload(format)}
                       variant={isPrimary ? "default" : "outline"}
-                      className={`gap-1.5 px-4 py-2 rounded-full text-[12px] font-medium shrink-0 h-9 ${
+                      className={`gap-1.5 px-4 py-2 rounded-full text-[12px] font-medium shrink-0 h-9 cursor-pointer ${
                         isPrimary
-                          ? "bg-black hover:bg-neutral-800 text-white"
+                          ? "bg-black hover:bg-neutral-800 text-white shadow-sm"
                           : "bg-white hover:bg-neutral-100 text-neutral-800"
                       }`}
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>{isAudio ? "Tải Âm Thanh" : is4K ? "Tải Bản 4K" : "Tải Bản HD"}</span>
+                      <span>{isAudio ? "Tải Âm Thanh" : is4K ? "Tải Bản 4K" : "Tải Video"}</span>
                     </Button>
                   </div>
                 );
               })
             ) : (
-              <div className="p-8 text-center text-neutral-500 text-sm bg-neutral-50 rounded-xl">
-                Không tìm thấy định dạng tải xuống phù hợp
+              <div className="p-8 text-center text-neutral-500 text-sm bg-neutral-50 rounded-xl border border-dashed border-neutral-200">
+                Không tìm thấy định dạng phù hợp với bộ lọc &quot;{activeTab}&quot;
               </div>
             )}
           </div>
@@ -212,3 +344,4 @@ export function ResultCard({ result }: ResultCardProps) {
     </section>
   );
 }
+

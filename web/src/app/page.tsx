@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { Header } from "@/components/header";
-import { HeroDownloader } from "@/components/hero-downloader";
+import { HeroDownloader, FormatFilterType } from "@/components/hero-downloader";
 import { ResultCard } from "@/components/result-card";
 import { TrustStrip } from "@/components/trust-strip";
 import { FeaturesGrid } from "@/components/features-grid";
@@ -18,14 +18,18 @@ import { VideoExtractResult } from "@/types/video";
 export default function Home() {
   const [result, setResult] = useState<VideoExtractResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<FormatFilterType>("all");
 
   const handleExtract = async (url: string) => {
     setLoading(true);
     try {
-      toast.loading("Đang kết nối CDN bóc tách dữ liệu...", { id: "extract" });
+      toast.loading("Đang kết nối bóc tách dữ liệu...", { id: "extract" });
       const data = await extractVideo(url);
       setResult(data);
       toast.success("Bóc tách video thành công!", { id: "extract" });
+      setTimeout(() => {
+        document.getElementById("result-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 150);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Có lỗi xảy ra khi bóc tách video";
       toast.error(msg, { id: "extract" });
@@ -44,10 +48,15 @@ export default function Home() {
       {/* Main Content */}
       <main className="w-full flex-1 pt-20">
         {/* Hero & Downloader Input */}
-        <HeroDownloader onExtract={handleExtract} isLoading={loading} />
+        <HeroDownloader
+          onExtract={handleExtract}
+          isLoading={loading}
+          activeFilter={activeFilter}
+          onFilterChange={setActiveFilter}
+        />
 
         {/* Video Result Card */}
-        {result && <ResultCard result={result} />}
+        {result && <ResultCard result={result} initialFilter={activeFilter} />}
 
         {/* Trust Badges */}
         <TrustStrip />

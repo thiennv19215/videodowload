@@ -58,6 +58,7 @@ export interface VideoExtractResult {
   download_url: string;
   stream_url: string;
   formats: MediaFormat[];
+  execution_time_ms?: number;
 }
 
 export interface ExtractErrorDetail {

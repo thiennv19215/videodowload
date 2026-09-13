@@ -41,85 +41,12 @@ export function formatBytes(bytes?: number | null): string {
   return `${value.toFixed(1)} ${units[unitIndex]}`;
 }
 
-export const MOCK_DEMO_RESULT: VideoExtractResult = {
-  video_id: "VLX-8921B",
-  webpage_url: "https://www.tiktok.com/@creative_creator/video/73910294829104",
-  title: "Bí quyết quay thước phim Cinematic ban đêm bằng điện thoại cực nghệ thuật [Trend 2025]",
-  thumbnail: "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?q=80&w=1200&auto=format&fit=crop",
-  duration: 108,
-  source: "TikTok",
-  platform: "tiktok",
-  provider: "tiktok",
-  author: "@cinematic_vietnam",
-  views: 1420000,
-  engagement: {
-    views: 1420000,
-    likes: 245000,
-    comments: 3200,
-    shares: 18400,
-  },
-  user: {
-    username: "cinematic_vietnam",
-    display_name: "Cinematic Creator VN",
-  },
-  download_url: "#",
-  stream_url: "#",
-  formats: [
-    {
-      format_id: "hd-1080p",
-      label: "1080p Full HD (Không Logo)",
-      type: "video",
-      ext: "mp4",
-      height: 1080,
-      filesize: 44879052,
-      has_video: true,
-      has_audio: true,
-      download_url: "#",
-      stream_url: "#",
-    },
-    {
-      format_id: "uhd-4k",
-      label: "2160p 4K UHD (Sắc nét nhất)",
-      type: "video",
-      ext: "mp4",
-      height: 2160,
-      filesize: 124151398,
-      has_video: true,
-      has_audio: true,
-      download_url: "#",
-      stream_url: "#",
-    },
-    {
-      format_id: "audio-320k",
-      label: "Âm Thanh Hi-Res 320kbps (Lossless)",
-      type: "audio",
-      ext: "mp3",
-      height: null,
-      filesize: 4404019,
-      has_video: false,
-      has_audio: true,
-      download_url: "#",
-      stream_url: "#",
-    },
-    {
-      format_id: "sd-720p",
-      label: "720p HD Tiết kiệm dung lượng",
-      type: "video",
-      ext: "mp4",
-      height: 720,
-      filesize: 22020096,
-      has_video: true,
-      has_audio: true,
-      download_url: "#",
-      stream_url: "#",
-    },
-  ],
-};
-
 export async function extractVideo(url: string): Promise<VideoExtractResult> {
   // Keep the production static build same-origin. Split local development can
   // set NEXT_PUBLIC_API_BASE_URL=http://localhost:8001 in web/.env.local.
   const backendBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/$/, "");
+
+  const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
 
   try {
     const res = await fetch(`${backendBase}/api/extract`, {
@@ -139,6 +66,8 @@ export async function extractVideo(url: string): Promise<VideoExtractResult> {
     }
 
     const data: VideoExtractResult = await res.json();
+    const endTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+    data.execution_time_ms = Math.max(1, Math.round(endTime - startTime));
     return data;
   } catch (err: unknown) {
     if (err instanceof TypeError) {
