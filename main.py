@@ -10,7 +10,7 @@ from typing import Literal
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
@@ -50,7 +50,8 @@ from core.rate_limit import (
 from core.security import detect_video_platform, resolve_client_ip
 from core.telegram_bot import telegram_bot
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+WEB_DIR = Path(__file__).resolve().parent / "web"
+WEB_OUT_DIR = WEB_DIR / "out"
 safe_access_logger = logging.getLogger("gendownload.access")
 safe_access_logger.setLevel(logging.INFO)
 if not safe_access_logger.handlers:
@@ -142,7 +143,8 @@ async def limit_public_extract_requests(request: Request, call_next):
     return await call_next(request)
 
 
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+if (WEB_OUT_DIR / "_next").is_dir():
+    app.mount("/_next", StaticFiles(directory=WEB_OUT_DIR / "_next"), name="next_static")
 
 
 def _public_base_url(request: Request) -> str:
@@ -152,7 +154,11 @@ def _public_base_url(request: Request) -> str:
 
 @app.get("/", include_in_schema=False)
 def homepage():
-    return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
+    index_file = WEB_OUT_DIR / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file, media_type="text/html")
+    dev_frontend = os.getenv("FRONTEND_DEV_URL", "http://localhost:3000")
+    return RedirectResponse(dev_frontend)
 
 
 @app.get("/health", tags=["System"])
@@ -423,6 +429,17 @@ async def telegram_webhook(
     if callback_query:
         telegram_bot.handle_callback_query(callback_query)
     return {"ok": True}
+
+
+@app.get("/{file_path:path}", include_in_schema=False)
+def frontend_assets(file_path: str):
+    target = WEB_OUT_DIR / file_path
+    if target.is_file():
+        return FileResponse(target)
+    index_file = WEB_OUT_DIR / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file, media_type="text/html")
+    raise HTTPException(status_code=404, detail="Not Found")
 
 
 if __name__ == "__main__":

@@ -65,9 +65,8 @@ class ApiContractTests(unittest.TestCase):
     def test_homepage_assets_exist_and_api_routes_available(self):
         response = main.homepage()
         self.assertEqual(Path(response.path).name, "index.html")
-        self.assertTrue(Path(response.path).is_file())
-        self.assertTrue((main.STATIC_DIR / "styles.css").is_file())
-        self.assertTrue((main.STATIC_DIR / "app.js").is_file())
+        self.assertTrue((main.WEB_OUT_DIR / "index.html").is_file())
+        self.assertTrue((main.WEB_OUT_DIR / "_next").is_dir())
 
         paths = main.app.openapi()["paths"]
         self.assertIn("/api/extract", paths)

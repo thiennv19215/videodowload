@@ -117,7 +117,10 @@ export const MOCK_DEMO_RESULT: VideoExtractResult = {
 };
 
 export async function extractVideo(url: string): Promise<VideoExtractResult> {
-  const backendBase = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8001";
+  const backendBase =
+    process.env.NEXT_PUBLIC_API_BASE_URL !== undefined && process.env.NEXT_PUBLIC_API_BASE_URL !== ""
+      ? process.env.NEXT_PUBLIC_API_BASE_URL
+      : (typeof window !== "undefined" ? "" : "http://localhost:8001");
   
   try {
     const res = await fetch(`${backendBase}/api/extract`, {
