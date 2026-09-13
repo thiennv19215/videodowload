@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { Header } from "@/components/header";
 import { HeroDownloader, FormatFilterType } from "@/components/hero-downloader";
 import { ResultCard } from "@/components/result-card";
@@ -13,13 +13,40 @@ export default function Home() {
   const [result, setResult] = useState<VideoExtractResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeFilter, setActiveFilter] = useState<FormatFilterType>("all");
+  const [lastExtractedUrl, setLastExtractedUrl] = useState<string>("");
+  const lastExtractTimeRef = useRef<number>(0);
 
   const handleExtract = async (url: string) => {
+    const trimmedUrl = url.trim();
+    if (!trimmedUrl) return;
+
+    // 1. Chống spam cùng 1 link đã bóc tách thành công trước đó
+    if (result && lastExtractedUrl === trimmedUrl) {
+      toast.info("Video này đã được bóc tách bên dưới!", {
+        description: "Bạn có thể chọn định dạng tải ngay mà không cần gửi lại yêu cầu.",
+      });
+      document.getElementById("result-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+
+    // 2. Chống spam click liên tục (cooldown 2.5 giây)
+    const now = Date.now();
+    const timeSinceLast = now - lastExtractTimeRef.current;
+    if (timeSinceLast < 2500) {
+      const waitSec = Math.ceil((2500 - timeSinceLast) / 1000);
+      toast.warning(`Thao tác quá nhanh! Vui lòng đợi ${waitSec} giây trước khi gửi tiếp.`);
+      return;
+    }
+
+    if (loading) return;
+
+    lastExtractTimeRef.current = now;
     setLoading(true);
     try {
       toast.loading("Đang kết nối bóc tách dữ liệu...", { id: "extract" });
-      const data = await extractVideo(url);
+      const data = await extractVideo(trimmedUrl);
       setResult(data);
+      setLastExtractedUrl(trimmedUrl);
       toast.success("Bóc tách video thành công!", { id: "extract" });
       setTimeout(() => {
         document.getElementById("result-section")?.scrollIntoView({ behavior: "smooth", block: "start" });

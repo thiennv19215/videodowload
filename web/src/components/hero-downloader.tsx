@@ -49,11 +49,13 @@ export function HeroDownloader({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!url.trim()) {
+    if (isLoading) return;
+    const cleanUrl = url.trim();
+    if (!cleanUrl) {
       toast.error("Vui lòng nhập đường link video cần tải");
       return;
     }
-    onExtract(url.trim());
+    onExtract(cleanUrl);
   };
 
   return (

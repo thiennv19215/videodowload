@@ -26,6 +26,7 @@ interface ResultCardProps {
 export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
   const [playingPreview, setPlayingPreview] = useState(false);
   const [activeTab, setActiveTab] = useState<FormatFilterType>(initialFilter);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   // Sync with initialFilter if changed from parent
   useEffect(() => {
@@ -60,7 +61,13 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
   });
 
   const handleDownload = (format: MediaFormat) => {
+    const key = format.format_id || format.download_url;
+    if (downloadingId === key) {
+      toast.info("Đang xử lý tải định dạng này, vui lòng chờ trong giây lát...");
+      return;
+    }
     if (format.download_url && format.download_url !== "#") {
+      setDownloadingId(key);
       toast.success(`Đang mở tải ${format.label || format.ext}`);
       const a = document.createElement("a");
       a.href = format.download_url;
@@ -70,6 +77,9 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
+      setTimeout(() => {
+        setDownloadingId(null);
+      }, 2000);
     } else {
       toast.error(`Liên kết tải ${format.label || format.ext.toUpperCase()} không khả dụng`);
     }
