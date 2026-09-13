@@ -18,6 +18,7 @@ env/
 venv/
 
 # Web Frontend (Next.js)
+node_modules/
 web/node_modules/
 web/.next/
 web/out/

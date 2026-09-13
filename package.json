@@ -1,0 +1,15 @@
+{
+  "name": "videodownloader-monorepo",
+  "version": "2.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n \"BACKEND,FRONTEND\" -c \"cyan.bold,green.bold\" \"python -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload\" \"pnpm --filter web dev\"",
+    "dev:api": "python -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload",
+    "dev:web": "pnpm --filter web dev",
+    "build": "pnpm --filter web build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "packageManager": "pnpm@11.24.0"
+}
