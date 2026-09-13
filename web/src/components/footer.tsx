@@ -15,22 +15,7 @@ export function Footer() {
           <span className="text-neutral-400">© 2026 • Video Downloader Service</span>
         </div>
         <div className="flex items-center gap-6 text-[12px] text-neutral-500">
-          <a
-            href="/docs"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:text-neutral-900 transition-colors"
-          >
-            API Swagger
-          </a>
-          <a
-            href="/health"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:text-neutral-900 transition-colors"
-          >
-            Trạng thái hệ thống
-          </a>
+          <span className="text-neutral-400">Dịch vụ tải video trực tuyến chất lượng cao</span>
         </div>
       </div>
     </footer>
