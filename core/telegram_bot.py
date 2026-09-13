@@ -2,7 +2,9 @@ import html
 import io
 import logging
 import os
+from pathlib import Path
 import re
+import tempfile
 import threading
 import time
 from typing import Any
@@ -604,6 +606,24 @@ class TelegramBotService:
         if self._running:
             return
 
+        # Đảm bảo chỉ duy nhất 1 worker process chạy polling loop trong môi trường multi-worker
+        self._lock_file = None
+        try:
+            lock_path = Path(tempfile.gettempdir()) / "telegram_bot_polling.lock"
+            f = open(lock_path, "a+")
+            try:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self._lock_file = f
+            except (ImportError, OSError):
+                if os.name != "nt":
+                    f.close()
+                    logger.info("[TelegramBot] Worker khác đã giữ polling lock; worker này xử lý API requests.")
+                    return
+                self._lock_file = f
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[TelegramBot] Không tạo được lock file: %s", exc)
+
         self._running = True
         self._poll_thread = threading.Thread(target=self._poll_worker, name="telegram-bot-polling", daemon=True)
         self._poll_thread.start()
@@ -611,6 +631,14 @@ class TelegramBotService:
 
     def stop(self) -> None:
         self._running = False
+        if getattr(self, "_lock_file", None):
+            try:
+                import fcntl
+                fcntl.flock(self._lock_file, fcntl.LOCK_UN)
+                self._lock_file.close()
+            except Exception:
+                pass
+            self._lock_file = None
         logger.info("[TelegramBot] Đã dừng Bot.")
 
 
