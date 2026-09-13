@@ -165,10 +165,10 @@ sudo chmod 700 "$base/shared/state"
 ln -sfn "$base/shared/downloads" "$release/downloads"
 ln -sfn "$base/shared/state" "$release/state"
 cd "$release"
+docker compose -p video-downloader down --remove-orphans || true
 if test -n "$legacy_dir" && test "$legacy_dir" != "$release" && test -f "$legacy_dir/docker-compose.yml"; then
-  (cd "$legacy_dir" && docker compose -p "$legacy_project" down || true)
+  (cd "$legacy_dir" && docker compose -p "$legacy_project" down --remove-orphans || true)
 fi
-docker rm -f video-downloader-service 2>/dev/null || true
 if docker compose -p video-downloader up -d --build --remove-orphans; then
   for i in $(seq 1 30); do
     if curl --fail --silent --max-time 3 http://127.0.0.1:8001/health >/dev/null; then
