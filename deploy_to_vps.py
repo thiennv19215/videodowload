@@ -174,6 +174,11 @@ if docker compose -p video-downloader up -d --build --remove-orphans; then
     if curl --fail --silent --max-time 3 http://127.0.0.1:8001/health >/dev/null; then
       ln -sfn "$release" "$base/current"
       rm -f "$archive"
+      # Clean old releases, keeping the 3 most recent
+      (cd "$base/releases" && ls -1dt */ 2>/dev/null | tail -n +4 | xargs -r rm -rf || true)
+      # Clean docker build cache keeping max 1GB and remove dangling images
+      docker builder prune --keep-storage 1GB -f >/dev/null 2>&1 || true
+      docker image prune -f >/dev/null 2>&1 || true
       docker compose -p video-downloader ps
       docker compose -p video-downloader logs --tail=30 cloudflared
       exit 0
