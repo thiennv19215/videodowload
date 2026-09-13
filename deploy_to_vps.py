@@ -194,20 +194,23 @@ exit 1
 """
 
     authorize_ssh()
-    result = subprocess.run(
+    print("[*] Executing remote deployment script...", flush=True)
+    process = subprocess.Popen(
         ssh_args(private_key_path, public_ip) + [remote_setup],
-        check=False,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
         errors="replace",
+        bufsize=1,
     )
-    print(result.stdout)
-    if result.returncode != 0:
-        if result.stderr:
-            print(result.stderr)
-        raise RuntimeError(f"Deployment failed with code {result.returncode}")
-    print(f"[+] Deployment {revision[:12]} completed")
+    if process.stdout:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+    process.wait()
+    if process.returncode != 0:
+        raise RuntimeError(f"Deployment failed with code {process.returncode}")
+    print(f"[+] Deployment {revision[:12]} completed", flush=True)
 
 
 if __name__ == "__main__":
