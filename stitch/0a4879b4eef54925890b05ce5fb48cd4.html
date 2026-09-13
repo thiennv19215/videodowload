@@ -1,0 +1,725 @@
+<!DOCTYPE html><html lang="vi"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+    @layer base {
+      html, body {
+        margin: 0;
+        padding: 0;
+        font-family: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+        background-color: #f9f9f9;
+        color: #1a1c1c;
+      }
+      body {
+        overscroll-behavior: none;
+      }
+    }
+    ::-webkit-scrollbar {
+      display: none;
+    }
+  </style>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "surface": "#f9f9f9",
+            "surface-dim": "#dadada",
+            "surface-bright": "#ffffff",
+            "surface-container-lowest": "#ffffff",
+            "surface-container-low": "#f3f3f4",
+            "surface-container": "#eeeeee",
+            "surface-container-high": "#e8e8e8",
+            "surface-container-highest": "#e2e2e2",
+            "on-surface": "#09090b",
+            "on-surface-variant": "#6b7280",
+            "primary": "#09090b",
+            "on-primary": "#ffffff",
+            "outline": "#e5e7eb",
+            "outline-variant": "#d1d5db"
+          },
+          borderRadius: {
+            "DEFAULT": "1rem",
+            "lg": "1.5rem",
+            "xl": "2rem",
+            "2xl": "2.5rem",
+            "full": "9999px"
+          },
+          fontFamily: {
+            sans: ["Geist", "sans-serif"],
+            mono: ["JetBrains Mono", "monospace"]
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-surface text-on-surface antialiased selection:bg-neutral-900 selection:text-white">
+<!-- HEADER / NAVBAR -->
+<header class="fixed top-0 w-full z-50 bg-[#f9f9f9]/80 backdrop-blur-md border-b border-black/[0.06]">
+<div class="h-16 max-w-[1140px] mx-auto px-6 flex items-center justify-between gap-6">
+<a class="flex items-center gap-2 group" data-path="trang-chu" href="#">
+<div class="w-8 h-8 rounded-full bg-black flex items-center justify-center text-white">
+<span class="material-symbols-outlined text-[18px]">bolt</span>
+</div>
+<span class="font-semibold text-[17px] tracking-tight text-black">VideoNhanh</span>
+</a>
+<nav class="hidden md:flex items-center gap-7">
+<a class="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors" data-path="tai-tiktok" href="#">TikTok</a>
+<a class="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors" data-path="tai-facebook" href="#">Facebook</a>
+<a class="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors" data-path="tai-youtube-4k" href="#">YouTube 4K</a>
+<a class="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors" data-path="tai-instagram" href="#">Instagram</a>
+<a class="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors" data-path="cong-cu-mp3" href="#">Công cụ MP3</a>
+<a class="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors" data-path="tien-ich-mo-rong" href="#">Tiện ích</a>
+</nav>
+<div class="flex items-center gap-3">
+<a class="inline-flex items-center justify-center px-4 py-1.5 rounded-full bg-black text-white text-[13px] font-medium hover:bg-neutral-800 transition-all shadow-sm" data-path="cai-dat-ung-dung" href="#">
+<span class="">Tải Ứng Dụng</span>
+</a>
+</div>
+</div>
+</header>
+<main class="w-full pt-20">
+<!-- SECTION 1: HERO & INPUT -->
+<section class="w-full max-w-[1140px] mx-auto px-6 pt-16 pb-14 flex flex-col items-center text-center">
+<!-- Announcement Pill Badge (from Reference Image) -->
+<a class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-neutral-200 text-neutral-800 text-[12px] font-medium mb-8 shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:border-neutral-300 transition-colors" href="#downloader">
+<span class="px-1.5 py-0.2 rounded-full bg-black text-white text-[10px] font-semibold tracking-wider uppercase">MỚI</span>
+<span class="text-neutral-600">VideoNhanh v2.4 ra mắt: Hỗ trợ 4K &amp; âm thanh 320kbps</span>
+<span class="material-symbols-outlined text-[14px] text-neutral-400">arrow_forward</span>
+</a>
+<!-- Big Clean Bold Headline -->
+<h1 class="text-4xl sm:text-6xl md:text-[68px] font-semibold tracking-[-0.04em] text-[#09090b] leading-[1.08] max-w-4xl mb-6">
+        Tải Video Đa Nền Tảng<br class="hidden sm:inline"> Không Watermark Trong 3 Giây
+      </h1>
+<!-- Subtitle -->
+<p class="text-[16px] sm:text-[17px] text-[#71717a] max-w-2xl mb-9 leading-relaxed font-normal">
+        Hỗ trợ tải video chất lượng gốc 4K, Full HD từ TikTok, Facebook Reels, YouTube, Instagram và hơn 50+ nền tảng khác. Hoàn toàn miễn phí và tốc độ cao.
+      </p>
+<!-- Dual Action Pills matching Reference ("Start Building", "Explore Platform") -->
+<div class="flex flex-wrap items-center justify-center gap-3 mb-12">
+<a class="px-6 py-2.5 rounded-full bg-black text-white text-[13px] font-medium hover:bg-neutral-800 transition-all shadow-sm" href="#downloader">
+          Bắt Đầu Tải Ngay
+        </a>
+<a class="px-6 py-2.5 rounded-full bg-white border border-neutral-200 text-neutral-800 text-[13px] font-medium hover:bg-neutral-50 transition-all" href="#tinh-nang">
+          Khám Phá Tính Năng
+        </a>
+</div>
+<!-- Core URL Input Floating Card -->
+<div class="w-full max-w-3xl bg-white rounded-2xl p-2.5 shadow-[0_4px_24px_rgba(0,0,0,0.06)] border border-neutral-200/80" id="downloader">
+<div class="flex flex-col sm:flex-row items-stretch gap-2 bg-[#f9f9f9] rounded-xl p-1.5 border border-neutral-200/60">
+<div class="flex items-center pl-3 text-neutral-400">
+<span class="material-symbols-outlined text-[20px]" id="platform-icon">link</span>
+</div>
+<input class="w-full bg-transparent font-mono text-[13px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none py-2.5 px-2" id="video-url-input" placeholder="Dán link video TikTok, Facebook, YouTube, Instagram..." type="url" value="https://www.tiktok.com/@creative_creator/video/73910294829104">
+<button class="hidden sm:inline-flex items-center gap-1 text-[12px] font-medium text-neutral-600 bg-white border border-neutral-200 px-3 py-1.5 rounded-lg hover:bg-neutral-50 transition-colors cursor-pointer shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)]" id="paste-btn" type="button">
+<span class="material-symbols-outlined text-[15px]">content_paste</span>
+<span class="">Dán link</span>
+</button>
+<button class="inline-flex items-center justify-center gap-1.5 bg-black text-white font-medium text-[13px] px-6 py-2.5 rounded-xl hover:bg-neutral-800 active:scale-[0.98] transition-all cursor-pointer shrink-0 shadow-sm" id="fetch-btn" type="button">
+<span class="material-symbols-outlined text-[18px]">bolt</span>
+<span class="">Tải Ngay</span>
+</button>
+</div>
+<!-- Format Options Strip -->
+<div class="flex flex-wrap items-center justify-between px-3 pt-3 pb-1 gap-2 text-[12px] text-neutral-500">
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="text-neutral-400 mr-1">Định dạng:</span>
+<button class="px-2.5 py-1 rounded-full bg-black text-white text-[11px] font-medium flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[13px]">videocam</span> MP4 HD/4K
+            </button>
+<button class="px-2.5 py-1 rounded-full bg-[#f3f3f4] text-neutral-700 hover:bg-neutral-200/80 text-[11px] font-medium transition-colors flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[13px]">music_note</span> MP3 320kbps
+            </button>
+<button class="px-2.5 py-1 rounded-full bg-[#f3f3f4] text-neutral-700 hover:bg-neutral-200/80 text-[11px] font-medium transition-colors flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[13px]">graphic_eq</span> Tách nhạc
+            </button>
+</div>
+<span class="flex items-center gap-1 text-[11px] text-neutral-500">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            Máy chủ phản hồi 0.2s
+          </span>
+</div>
+</div>
+</section>
+<!-- SECTION 2: INTERACTIVE VIDEO RESULT CARD (Style matched to Audio Waveform Card in Ref Image) -->
+<section class="w-full max-w-[1140px] mx-auto px-6 pb-20">
+<div class="w-full bg-white rounded-2xl p-6 sm:p-8 shadow-[0_4px_30px_rgba(0,0,0,0.05)] border border-neutral-200/80">
+<!-- Card Top Bar -->
+<div class="flex flex-wrap items-center justify-between gap-3 pb-5 mb-6 border-b border-neutral-100">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+<span class="text-[12px] font-medium uppercase tracking-wider text-neutral-700">Đã Phân Tích Dữ Liệu Thành Công</span>
+</div>
+<div class="flex items-center gap-3 text-[12px] font-mono text-neutral-400">
+<span class="">Mã: <strong class="text-neutral-800 font-medium">#VLX-8921B</strong></span>
+<span class="">•</span>
+<span class="">Thời gian: <strong class="text-neutral-800 font-medium">0.42s</strong></span>
+</div>
+</div>
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+<!-- Thumbnail & Video Metadata -->
+<div class="lg:col-span-5 flex flex-col gap-3">
+<div class="relative rounded-xl overflow-hidden group bg-neutral-100 border border-neutral-200/70">
+<img alt="Cinematic video thumbnail" class="w-full aspect-[16/10] object-cover transition-transform duration-500 group-hover:scale-102" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB_BuHqV-SnzNWni8fc2L_zoqOnlDcmxNhqyQL1fgbujxb8ve4cESTDNYfU3MNOBySFI6KHZ6DiRSRcCzzKMTjJXKVRKzs4s28l5R9HZ5CO8xhEVE-4IKmZx2jPpRsi0j4tMZ84h8OuV7zb2ZfaHBCrFTrSM4CVwc5svbUxwP-0O-AVjFAkFaudAAUfJ-OvsrDtJHxzD-kHM8QNkhgJWhghYwPbbV9FUHKL8RCtkdthy64vDE-lZ1VQ">
+<div class="absolute inset-0 bg-black/20 group-hover:bg-black/10 transition-colors flex items-center justify-center">
+<div class="w-12 h-12 rounded-full bg-white/90 backdrop-blur-md flex items-center justify-center text-black shadow-md">
+<span class="material-symbols-outlined text-[24px] translate-x-0.5">play_arrow</span>
+</div>
+</div>
+<div class="absolute top-3 left-3 bg-black/70 backdrop-blur-md px-2.5 py-0.5 rounded-full text-[11px] font-medium text-white flex items-center gap-1">
+<span class="">1080p Original</span>
+</div>
+<div class="absolute bottom-3 right-3 bg-black/70 backdrop-blur-md px-2 py-0.5 rounded-full font-mono text-[11px] text-white">
+                01:48
+              </div>
+</div>
+<div class="flex flex-col gap-1 px-1">
+<h3 class="font-medium text-[15px] text-neutral-900 leading-snug">
+                Bí quyết quay thước phim Cinematic ban đêm bằng điện thoại cực nghệ thuật [Trend 2025]
+              </h3>
+<div class="flex items-center gap-2 text-neutral-500 text-[12px] pt-1">
+<span class="font-medium text-neutral-800">@cinematic_vietnam</span>
+<span class="">•</span>
+<span class="">1.4M Lượt xem</span>
+<span class="">•</span>
+<span class="">TikTok HD</span>
+</div>
+</div>
+</div>
+<!-- Download Options List -->
+<div class="lg:col-span-7 flex flex-col gap-3">
+<div class="flex items-center justify-between pb-1">
+<span class="font-semibold text-[14px] text-neutral-900">Tùy Chọn Tải Xuống Sẵn Có</span>
+<span class="text-[11px] font-mono text-neutral-500 bg-neutral-100 px-2 py-0.5 rounded-full">Máy chủ Tokyo-01</span>
+</div>
+<!-- Option 1: 1080p Full HD -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-[#f9f9f9] border border-neutral-200/70 hover:border-neutral-300 transition-all gap-3">
+<div class="flex items-center gap-3">
+<div class="w-9 h-9 rounded-lg bg-black text-white flex items-center justify-center font-mono text-[12px] font-semibold">
+                  MP4
+                </div>
+<div>
+<div class="flex items-center gap-2">
+<span class="text-[14px] font-semibold text-neutral-900">1080p Full HD</span>
+<span class="bg-neutral-200 text-neutral-800 text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase">Không Logo</span>
+</div>
+<span class="text-[12px] text-neutral-500">Codec H.264 • ~42.8 MB • Tốc độ tối đa</span>
+</div>
+</div>
+<button class="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-full bg-black hover:bg-neutral-800 text-white text-[12px] font-medium shadow-sm transition-all cursor-pointer shrink-0" type="button">
+<span class="material-symbols-outlined text-[16px]">download</span>
+<span class="">Tải Bản HD</span>
+</button>
+</div>
+<!-- Option 2: 4K UHD -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-[#f9f9f9] border border-neutral-200/70 hover:border-neutral-300 transition-all gap-3">
+<div class="flex items-center gap-3">
+<div class="w-9 h-9 rounded-lg bg-white border border-neutral-200 text-neutral-800 flex items-center justify-center font-mono text-[12px] font-semibold">
+                  4K
+                </div>
+<div>
+<div class="flex items-center gap-2">
+<span class="text-[14px] font-semibold text-neutral-900">2160p (4K UHD)</span>
+<span class="bg-neutral-100 border border-neutral-200 text-neutral-700 text-[10px] font-medium px-2 py-0.5 rounded-full uppercase">Sắc Nét Nhất</span>
+</div>
+<span class="text-[12px] text-neutral-500">Codec AV1/HEVC • ~118.4 MB • 60 FPS</span>
+</div>
+</div>
+<button class="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-full bg-white hover:bg-neutral-100 border border-neutral-200 text-neutral-800 text-[12px] font-medium transition-all cursor-pointer shrink-0" type="button">
+<span class="material-symbols-outlined text-[16px]">download</span>
+<span class="">Tải Bản 4K</span>
+</button>
+</div>
+<!-- Option 3: Audio Hi-Res -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-[#f9f9f9] border border-neutral-200/70 hover:border-neutral-300 transition-all gap-3">
+<div class="flex items-center gap-3">
+<div class="w-9 h-9 rounded-lg bg-white border border-neutral-200 text-neutral-800 flex items-center justify-center font-mono text-[12px] font-semibold">
+                  MP3
+                </div>
+<div>
+<div class="flex items-center gap-2">
+<span class="text-[14px] font-semibold text-neutral-900">Âm Thanh Hi-Res (320kbps)</span>
+<span class="bg-neutral-100 border border-neutral-200 text-neutral-700 text-[10px] font-medium px-2 py-0.5 rounded-full uppercase">Lossless</span>
+</div>
+<span class="text-[12px] text-neutral-500">Tách Audio nguyên bản • 48kHz Stereo • ~4.2 MB</span>
+</div>
+</div>
+<button class="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-full bg-white hover:bg-neutral-100 border border-neutral-200 text-neutral-800 text-[12px] font-medium transition-all cursor-pointer shrink-0" type="button">
+<span class="material-symbols-outlined text-[16px]">graphic_eq</span>
+<span class="">Tách Nhạc MP3</span>
+</button>
+</div>
+<!-- Option 4: Thumbnail -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-[#f9f9f9] border border-neutral-200/70 hover:border-neutral-300 transition-all gap-3">
+<div class="flex items-center gap-3">
+<div class="w-9 h-9 rounded-lg bg-white border border-neutral-200 text-neutral-800 flex items-center justify-center font-mono text-[12px] font-semibold">
+                  JPG
+                </div>
+<div>
+<span class="text-[14px] font-semibold text-neutral-900">Ảnh Bìa / Thumbnail Gốc</span>
+<p class="text-[12px] text-neutral-500">Độ phân giải siêu nét 1920x1080 • ~650 KB</p>
+</div>
+</div>
+<button class="inline-flex items-center justify-center gap-1 px-4 py-2 rounded-full bg-white hover:bg-neutral-100 border border-neutral-200 text-neutral-800 text-[12px] font-medium transition-all cursor-pointer shrink-0" type="button">
+<span class="material-symbols-outlined text-[16px]">image</span>
+<span class="">Lưu Ảnh Bìa</span>
+</button>
+</div>
+<!-- Micro telemetry label -->
+<div class="mt-2 text-[11px] text-neutral-400 flex items-center justify-between px-1">
+<span class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">lock</span>
+                Mã hoá trực tiếp từ nguồn CDN • Không lưu vết dữ liệu
+              </span>
+<span class="">Trạng thái: Sẵn sàng</span>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- TRUST LOGOS STRIP (Directly Inspired by "TRUSTED BY INDUSTRY LEADERS" in Reference Image) -->
+<section class="w-full border-t border-b border-neutral-200/70 py-10 bg-white">
+<div class="max-w-[1140px] mx-auto px-6 text-center">
+<span class="text-[11px] font-semibold tracking-widest uppercase text-neutral-400 block mb-6">ĐƯỢC TIN DÙNG BỞI CỘNG ĐỒNG SÁNG TẠO NỘI DUNG</span>
+<div class="flex flex-wrap items-center justify-center gap-8 sm:gap-14 opacity-60">
+<div class="flex items-center gap-2 text-neutral-700 font-semibold text-sm">
+<span class="material-symbols-outlined text-[20px]">movie</span>
+<span class="">TikTok Creators</span>
+</div>
+<div class="flex items-center gap-2 text-neutral-700 font-semibold text-sm">
+<span class="material-symbols-outlined text-[20px]">podcasts</span>
+<span class="">Podcast Studios</span>
+</div>
+<div class="flex items-center gap-2 text-neutral-700 font-semibold text-sm">
+<span class="material-symbols-outlined text-[20px]">smart_display</span>
+<span class="">YouTube Editors</span>
+</div>
+<div class="flex items-center gap-2 text-neutral-700 font-semibold text-sm">
+<span class="material-symbols-outlined text-[20px]">campaign</span>
+<span class="">Media Agencies</span>
+</div>
+<div class="flex items-center gap-2 text-neutral-700 font-semibold text-sm">
+<span class="material-symbols-outlined text-[20px]">school</span>
+<span class="">Education Hub</span>
+</div>
+</div>
+</div>
+</section>
+<!-- SECTION 3: THREE CARDS (Directly styled after "Modular Audio Intelligence" in Reference Image) -->
+<section class="w-full max-w-[1140px] mx-auto px-6 py-20" id="tinh-nang">
+<div class="text-center max-w-xl mx-auto mb-14">
+<h2 class="text-3xl sm:text-4xl font-semibold text-[#09090b] tracking-tight mb-3">
+          Công Nghệ Bóc Tách Thông Minh
+        </h2>
+<p class="text-[15px] text-neutral-500 leading-relaxed">
+          Xử lý mượt mà và chuyển đổi siêu tốc với chuẩn mã hóa gốc từ các nền tảng mạng xã hội hàng đầu.
+        </p>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+<!-- Card 1 (Inspired by Text to Speech card in ref) -->
+<div class="bg-white rounded-2xl p-6 border border-neutral-200/80 shadow-[0_2px_12px_rgba(0,0,0,0.03)] hover:border-neutral-300 transition-all flex flex-col justify-between">
+<div>
+<div class="w-full aspect-[16/9] rounded-xl bg-[#f3f3f4] flex items-center justify-center text-neutral-700 mb-6">
+<span class="material-symbols-outlined text-[36px]">auto_fix_high</span>
+</div>
+<h3 class="text-[17px] font-semibold text-neutral-900 mb-2">Xóa Sạch Watermark</h3>
+<p class="text-[14px] text-neutral-500 leading-relaxed mb-6">
+              Trích xuất luồng video gốc trước khi hệ thống ứng dụng gắn watermark và ID người dùng. Giữ trọn độ nét ban đầu.
+            </p>
+</div>
+<a class="inline-flex items-center gap-1.5 text-[13px] font-medium text-neutral-900 hover:text-neutral-600 transition-colors" href="#downloader">
+<span class="">Tìm hiểu thêm</span>
+<span class="material-symbols-outlined text-[15px]">arrow_forward</span>
+</a>
+</div>
+<!-- Card 2 (Inspired by Speech to Text card in ref) -->
+<div class="bg-white rounded-2xl p-6 border border-neutral-200/80 shadow-[0_2px_12px_rgba(0,0,0,0.03)] hover:border-neutral-300 transition-all flex flex-col justify-between">
+<div>
+<div class="w-full aspect-[16/9] rounded-xl bg-[#f3f3f4] flex items-center justify-center text-neutral-700 mb-6">
+<span class="material-symbols-outlined text-[36px]">graphic_eq</span>
+</div>
+<h3 class="text-[17px] font-semibold text-neutral-900 mb-2">Trích Xuất Âm Thanh Hi-Res</h3>
+<p class="text-[14px] text-neutral-500 leading-relaxed mb-6">
+              Chuyển đổi video clip thành tập tin MP3 chất lượng 320kbps sắc sảo, tách lọc riêng âm thanh không bị suy hao bit rate.
+            </p>
+</div>
+<a class="inline-flex items-center gap-1.5 text-[13px] font-medium text-neutral-900 hover:text-neutral-600 transition-colors" href="#downloader">
+<span class="">Tìm hiểu thêm</span>
+<span class="material-symbols-outlined text-[15px]">arrow_forward</span>
+</a>
+</div>
+<!-- Card 3 (Inspired by Voice Cloning card in ref) -->
+<div class="bg-white rounded-2xl p-6 border border-neutral-200/80 shadow-[0_2px_12px_rgba(0,0,0,0.03)] hover:border-neutral-300 transition-all flex flex-col justify-between">
+<div>
+<div class="w-full aspect-[16/9] rounded-xl bg-[#f3f3f4] flex items-center justify-center text-neutral-700 mb-6">
+<span class="material-symbols-outlined text-[36px]">speed</span>
+</div>
+<h3 class="text-[17px] font-semibold text-neutral-900 mb-2">Tốc Độ CDN Đa Điểm</h3>
+<p class="text-[14px] text-neutral-500 leading-relaxed mb-6">
+              Định tuyến băng thông đa luồng tải trực tiếp từ máy chủ khu vực Tokyo và Singapore giúp rút ngắn thời gian chỉ trong vài giây.
+            </p>
+</div>
+<a class="inline-flex items-center gap-1.5 text-[13px] font-medium text-neutral-900 hover:text-neutral-600 transition-colors" href="#downloader">
+<span class="">Tìm hiểu thêm</span>
+<span class="material-symbols-outlined text-[15px]">arrow_forward</span>
+</a>
+</div>
+</div>
+</section>
+<!-- SECTION 4: SUPPORTED PLATFORMS GRID -->
+<section class="w-full max-w-[1140px] mx-auto px-6 py-12">
+<div class="text-center max-w-xl mx-auto mb-10">
+<span class="text-[11px] font-semibold uppercase tracking-widest text-neutral-400 block mb-2">TƯƠNG THÍCH TOÀN DIỆN</span>
+<h2 class="text-2xl sm:text-3xl font-semibold text-neutral-900">Hỗ Trợ Mọi Nền Tảng Video</h2>
+<p class="text-[14px] text-neutral-500 mt-2">Tự động nhận diện liên kết và lấy video gốc tức thì.</p>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+<!-- TikTok -->
+<div class="bg-white p-5 rounded-2xl border border-neutral-200/80 hover:border-neutral-300 transition-all group">
+<div class="w-10 h-10 rounded-xl bg-[#f3f3f4] flex items-center justify-center text-black mb-3">
+<span class="material-symbols-outlined text-[22px]">play_circle</span>
+</div>
+<h4 class="font-semibold text-[15px] text-neutral-900 mb-1">TikTok &amp; Douyin</h4>
+<p class="text-[12px] text-neutral-500 leading-relaxed">Xóa logo, tải nguyên nhạc và album ảnh.</p>
+<span class="inline-block mt-3 text-[11px] font-medium text-neutral-700">Tự động bóc watermark</span>
+</div>
+<!-- Facebook -->
+<div class="bg-white p-5 rounded-2xl border border-neutral-200/80 hover:border-neutral-300 transition-all group">
+<div class="w-10 h-10 rounded-xl bg-[#f3f3f4] flex items-center justify-center text-black mb-3">
+<span class="material-symbols-outlined text-[22px]">public</span>
+</div>
+<h4 class="font-semibold text-[15px] text-neutral-900 mb-1">Facebook Video</h4>
+<p class="text-[12px] text-neutral-500 leading-relaxed">Reels, Watch, Story 24h chất lượng Full HD.</p>
+<span class="inline-block mt-3 text-[11px] font-medium text-neutral-700">Chất lượng Full HD</span>
+</div>
+<!-- YouTube -->
+<div class="bg-white p-5 rounded-2xl border border-neutral-200/80 hover:border-neutral-300 transition-all group">
+<div class="w-10 h-10 rounded-xl bg-[#f3f3f4] flex items-center justify-center text-black mb-3">
+<span class="material-symbols-outlined text-[22px]">video_library</span>
+</div>
+<h4 class="font-semibold text-[15px] text-neutral-900 mb-1">YouTube 4K &amp; Shorts</h4>
+<p class="text-[12px] text-neutral-500 leading-relaxed">Clip Shorts, video 4K 60fps và file MP3.</p>
+<span class="inline-block mt-3 text-[11px] font-medium text-neutral-700">Hỗ trợ 4K UHD 60FPS</span>
+</div>
+<!-- Instagram -->
+<div class="bg-white p-5 rounded-2xl border border-neutral-200/80 hover:border-neutral-300 transition-all group">
+<div class="w-10 h-10 rounded-xl bg-[#f3f3f4] flex items-center justify-center text-black mb-3">
+<span class="material-symbols-outlined text-[22px]">camera</span>
+</div>
+<h4 class="font-semibold text-[15px] text-neutral-900 mb-1">Instagram Reels</h4>
+<p class="text-[12px] text-neutral-500 leading-relaxed">Tải Carousel nhiều video, Stories và Audio.</p>
+<span class="inline-block mt-3 text-[11px] font-medium text-neutral-700">Giữ bitrate gốc</span>
+</div>
+<!-- X (Twitter) -->
+<div class="bg-white p-5 rounded-2xl border border-neutral-200/80 hover:border-neutral-300 transition-all group">
+<div class="w-10 h-10 rounded-xl bg-[#f3f3f4] flex items-center justify-center text-black mb-3">
+<span class="material-symbols-outlined text-[22px]">tag</span>
+</div>
+<h4 class="font-semibold text-[15px] text-neutral-900 mb-1">X (Twitter) Video</h4>
+<p class="text-[12px] text-neutral-500 leading-relaxed">Trích xuất video và chuyển GIF sang MP4.</p>
+<span class="inline-block mt-3 text-[11px] font-medium text-neutral-700">Tốc độ tức thì</span>
+</div>
+<!-- Threads -->
+<div class="bg-white p-5 rounded-2xl border border-neutral-200/80 hover:border-neutral-300 transition-all group">
+<div class="w-10 h-10 rounded-xl bg-[#f3f3f4] flex items-center justify-center text-black mb-3">
+<span class="material-symbols-outlined text-[22px]">forum</span>
+</div>
+<h4 class="font-semibold text-[15px] text-neutral-900 mb-1">Threads Meta</h4>
+<p class="text-[12px] text-neutral-500 leading-relaxed">Lưu video thảo luận ngắn và hình ảnh với 1 click.</p>
+<span class="inline-block mt-3 text-[11px] font-medium text-neutral-700">Không quảng cáo</span>
+</div>
+<!-- CapCut -->
+<div class="bg-white p-5 rounded-2xl border border-neutral-200/80 hover:border-neutral-300 transition-all group">
+<div class="w-10 h-10 rounded-xl bg-[#f3f3f4] flex items-center justify-center text-black mb-3">
+<span class="material-symbols-outlined text-[22px]">movie_edit</span>
+</div>
+<h4 class="font-semibold text-[15px] text-neutral-900 mb-1">CapCut Mẫu Template</h4>
+<p class="text-[12px] text-neutral-500 leading-relaxed">Tải video mẫu dựng sẵn không dính watermark.</p>
+<span class="inline-block mt-3 text-[11px] font-medium text-neutral-700">Tách nhãn CapCut</span>
+</div>
+<!-- 50+ Others -->
+<div class="bg-white p-5 rounded-2xl border border-neutral-200/80 hover:border-neutral-300 transition-all group">
+<div class="w-10 h-10 rounded-xl bg-[#f3f3f4] flex items-center justify-center text-black mb-3">
+<span class="material-symbols-outlined text-[22px]">grid_view</span>
+</div>
+<h4 class="font-semibold text-[15px] text-neutral-900 mb-1">50+ Nền Tảng Khác</h4>
+<p class="text-[12px] text-neutral-500 leading-relaxed">Pinterest, Vimeo, Bilibili, Dailymotion, Reddit.</p>
+<span class="inline-block mt-3 text-[11px] font-medium text-neutral-700">Cập nhật liên tục</span>
+</div>
+</div>
+</section>
+<!-- SECTION 5: 3-STEP INTUITIVE WORKFLOW -->
+<section class="w-full max-w-[1140px] mx-auto px-6 py-16">
+<div class="bg-white rounded-3xl p-8 sm:p-12 border border-neutral-200/80 shadow-[0_2px_16px_rgba(0,0,0,0.03)]">
+<div class="text-center max-w-xl mx-auto mb-12">
+<span class="text-[11px] font-semibold uppercase tracking-widest text-neutral-400 block mb-2">QUY TRÌNH TINH GỌN</span>
+<h2 class="text-2xl sm:text-3xl font-semibold text-neutral-900">3 Bước Đơn Giản Để Tải Video</h2>
+<p class="text-[14px] text-neutral-500 mt-2">Không cần cài đặt, không cần đăng ký tài khoản.</p>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+<!-- Step 1 -->
+<div class="flex flex-col items-center text-center p-4">
+<div class="w-10 h-10 rounded-full bg-black text-white flex items-center justify-center font-medium text-[14px] mb-4">
+              1
+            </div>
+<h3 class="font-semibold text-[16px] text-neutral-900 mb-2">Sao Chép Liên Kết</h3>
+<p class="text-[13px] text-neutral-500 leading-relaxed">
+              Mở TikTok, YouTube hoặc Facebook. Nhấn nút <strong>Chia sẻ</strong> và chọn <strong>Sao chép liên kết</strong> của video bạn cần tải.
+            </p>
+</div>
+<!-- Step 2 -->
+<div class="flex flex-col items-center text-center p-4">
+<div class="w-10 h-10 rounded-full bg-black text-white flex items-center justify-center font-medium text-[14px] mb-4">
+              2
+            </div>
+<h3 class="font-semibold text-[16px] text-neutral-900 mb-2">Dán Vào VeloxVideo</h3>
+<p class="text-[13px] text-neutral-500 leading-relaxed">
+              Dán đường dẫn vào ô tìm kiếm ở đầu trang rồi nhấn nút <strong>Tải Ngay</strong> để hệ thống trích xuất đường dẫn sạch.
+            </p>
+</div>
+<!-- Step 3 -->
+<div class="flex flex-col items-center text-center p-4">
+<div class="w-10 h-10 rounded-full bg-black text-white flex items-center justify-center font-medium text-[14px] mb-4">
+              3
+            </div>
+<h3 class="font-semibold text-[16px] text-neutral-900 mb-2">Lưu Về Thiết Bị</h3>
+<p class="text-[13px] text-neutral-500 leading-relaxed">
+              Chọn định dạng phù hợp (Full HD, 4K, hoặc MP3) và lưu về máy. Toàn bộ tiến trình chỉ mất vỏn vẹn 3 giây.
+            </p>
+</div>
+</div>
+</div>
+</section>
+<!-- SECTION 6: FAQS ACCORDION -->
+<section class="w-full max-w-[800px] mx-auto px-6 py-14">
+<div class="text-center mb-10">
+<span class="text-[11px] font-semibold uppercase tracking-widest text-neutral-400 block mb-2">HỖ TRỢ NGƯỜI DÙNG</span>
+<h2 class="text-2xl sm:text-3xl font-semibold text-neutral-900">Câu Hỏi Thường Gặp (FAQs)</h2>
+</div>
+<div class="flex flex-col gap-3" id="faq-accordion">
+<!-- Item 1 -->
+<div class="faq-item bg-white rounded-xl border border-neutral-200/80 overflow-hidden transition-all">
+<button class="faq-toggle w-full px-5 py-4 text-left flex items-center justify-between gap-4 cursor-pointer" type="button">
+<span class="text-[15px] font-medium text-neutral-900">Tải video TikTok tại VideoNhanh có bị dính ID hay logo người dùng không?</span>
+<span class="material-symbols-outlined text-neutral-400 transition-transform duration-200 faq-arrow">expand_more</span>
+</button>
+<div class="faq-content hidden px-5 pb-4 text-neutral-500 text-[14px] leading-relaxed border-t border-neutral-100 pt-3">
+            Hoàn toàn <strong>KHÔNG</strong>. Công cụ của chúng tôi trích xuất trực tiếp bản ghi nguyên bản từ máy chủ CDN, cho phép lấy video sạch 100% trước khi hệ thống ứng dụng gắn watermark và ID người sáng tạo.
+          </div>
+</div>
+<!-- Item 2 -->
+<div class="faq-item bg-white rounded-xl border border-neutral-200/80 overflow-hidden transition-all">
+<button class="faq-toggle w-full px-5 py-4 text-left flex items-center justify-between gap-4 cursor-pointer" type="button">
+<span class="text-[15px] font-medium text-neutral-900">Làm thế nào để tải video Facebook ở chế độ riêng tư (Private Group)?</span>
+<span class="material-symbols-outlined text-neutral-400 transition-transform duration-200 faq-arrow">expand_more</span>
+</button>
+<div class="faq-content hidden px-5 pb-4 text-neutral-500 text-[14px] leading-relaxed border-t border-neutral-100 pt-3">
+            Với video Facebook riêng tư, bạn mở trang video trên trình duyệt máy tính, nhấn <code>Ctrl + U</code> (hoặc <code>Cmd + Option + U</code> trên Mac) để xem mã nguồn trang, sau đó sao chép toàn bộ mã nguồn dán vào tính năng hỗ trợ tải Facebook riêng tư của chúng tôi.
+          </div>
+</div>
+<!-- Item 3 -->
+<div class="faq-item bg-white rounded-xl border border-neutral-200/80 overflow-hidden transition-all">
+<button class="faq-toggle w-full px-5 py-4 text-left flex items-center justify-between gap-4 cursor-pointer" type="button">
+<span class="text-[15px] font-medium text-neutral-900">Có giới hạn số lượng video tải mỗi ngày không? Có mất phí không?</span>
+<span class="material-symbols-outlined text-neutral-400 transition-transform duration-200 faq-arrow">expand_more</span>
+</button>
+<div class="faq-content hidden px-5 pb-4 text-neutral-500 text-[14px] leading-relaxed border-t border-neutral-100 pt-3">
+            VeloxVideo hoàn toàn <strong>miễn phí 100%</strong> và <strong>không giới hạn số lượt tải</strong>. Bạn có thể sử dụng bất kỳ lúc nào với tốc độ tối đa của đường truyền Internet mà không phải đăng ký gói trả phí nào.
+          </div>
+</div>
+<!-- Item 4 -->
+<div class="faq-item bg-white rounded-xl border border-neutral-200/80 overflow-hidden transition-all">
+<button class="faq-toggle w-full px-5 py-4 text-left flex items-center justify-between gap-4 cursor-pointer" type="button">
+<span class="text-[15px] font-medium text-neutral-900">Có sử dụng được mượt mà trên iPhone (iOS) và Android không?</span>
+<span class="material-symbols-outlined text-neutral-400 transition-transform duration-200 faq-arrow">expand_more</span>
+</button>
+<div class="faq-content hidden px-5 pb-4 text-neutral-500 text-[14px] leading-relaxed border-t border-neutral-100 pt-3">
+            Có, giao diện tương thích hoàn hảo cho điện thoại di động. Trên iPhone (Safari), video tải về sẽ lưu trong ứng dụng Tệp (Files) hoặc cuộn Camera (Photos). Trên thiết bị Android, video sẽ nằm trong thư mục Download của bạn.
+          </div>
+</div>
+</div>
+</section>
+<!-- SECTION 7: BOTTOM CTA -->
+<section class="w-full max-w-[1140px] mx-auto px-6 pb-20">
+<div class="w-full bg-[#f3f3f4] rounded-3xl p-8 sm:p-12 text-center flex flex-col items-center justify-center border border-neutral-200/80">
+<h3 class="text-2xl sm:text-3xl font-semibold text-neutral-900 mb-3 tracking-tight">
+          Sẵn Sàng Lưu Giữ Video Đẹp Nhất?
+        </h3>
+<p class="text-[15px] text-neutral-500 max-w-md mb-6">
+          Dán link ngay để trải nghiệm tốc độ tải 4K siêu tốc và sự tiện lợi tuyệt đối.
+        </p>
+<button class="px-6 py-2.5 rounded-full bg-black text-white text-[13px] font-medium hover:bg-neutral-800 transition-all shadow-sm flex items-center gap-1.5 cursor-pointer" onclick="window.scrollTo({ top: 0, behavior: 'smooth' }); document.getElementById('video-url-input').focus();" type="button">
+<span class="material-symbols-outlined text-[16px]">arrow_upward</span>
+<span class="">Lên Đầu Trang Tải Ngay</span>
+</button>
+</div>
+</section>
+</main>
+<!-- FOOTER (Clean Minimal Style matching Reference Image) -->
+<footer class="w-full border-t border-neutral-200/80 bg-[#f9f9f9] pt-14 pb-12">
+<div class="max-w-[1140px] mx-auto px-6">
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 mb-12">
+<!-- Brand & Newsletter in Footer (like Reference Image) -->
+<div class="lg:col-span-2 flex flex-col gap-4 pr-6">
+<div class="flex items-center gap-2">
+<div class="w-6 h-6 rounded-full bg-black flex items-center justify-center text-white text-xs">
+<span class="material-symbols-outlined text-[14px]">bolt</span>
+</div>
+<span class="font-semibold text-[16px] text-black">VideoNhanh</span>
+</div>
+<p class="text-[13px] text-neutral-500 leading-relaxed max-w-sm">
+            Giải pháp trích xuất và tải video trực tuyến chất lượng cao từ đa nền tảng mạng xã hội. Không lưu trữ bản ghi, an toàn tuyệt đối.
+          </p>
+<div class="mt-2">
+<span class="text-[12px] font-medium text-neutral-800 block mb-2">Đăng ký nhận cập nhật</span>
+<div class="flex items-center max-w-xs bg-white rounded-lg border border-neutral-200 p-1">
+<input class="w-full bg-transparent text-[12px] px-2.5 text-neutral-800 placeholder:text-neutral-400 focus:outline-none" placeholder="Địa chỉ email của bạn..." type="email">
+<button class="px-3 py-1.5 rounded-md bg-black text-white text-[11px] font-medium hover:bg-neutral-800 transition-colors shrink-0">
+                Gửi
+              </button>
+</div>
+</div>
+</div>
+<!-- Products / Links -->
+<div class="flex flex-col gap-2.5">
+<span class="text-[12px] font-semibold text-neutral-900 mb-1">Tính Năng</span>
+<ul class="flex flex-col gap-2 text-[13px] text-neutral-500">
+<li class=""><a class="hover:text-black transition-colors" href="#">Tách Watermark</a></li>
+<li class=""><a class="hover:text-black transition-colors" href="#">Tách Âm Thanh MP3</a></li>
+<li class=""><a class="hover:text-black transition-colors" href="#">Tải Danh Sách Phát</a></li>
+<li class=""><a class="hover:text-black transition-colors" href="#">Tốc Độ Đa Luồng</a></li>
+</ul>
+</div>
+<!-- Platform Links -->
+<div class="flex flex-col gap-2.5">
+<span class="text-[12px] font-semibold text-neutral-900 mb-1">Nền Tảng</span>
+<ul class="flex flex-col gap-2 text-[13px] text-neutral-500">
+<li class=""><a class="hover:text-black transition-colors" href="#">TikTok Downloader</a></li>
+<li class=""><a class="hover:text-black transition-colors" href="#">Facebook Reels</a></li>
+<li class=""><a class="hover:text-black transition-colors" href="#">YouTube 4K AV1</a></li>
+<li class=""><a class="hover:text-black transition-colors" href="#">Instagram Story</a></li>
+</ul>
+</div>
+<!-- Legal Links -->
+<div class="flex flex-col gap-2.5">
+<span class="text-[12px] font-semibold text-neutral-900 mb-1">Pháp Lý</span>
+<ul class="flex flex-col gap-2 text-[13px] text-neutral-500">
+<li class=""><a class="hover:text-black transition-colors" href="#">Chính Sách Bảo Mật</a></li>
+<li class=""><a class="hover:text-black transition-colors" href="#">Điều Khoản Dịch Vụ</a></li>
+<li class=""><a class="hover:text-black transition-colors" href="#">Báo Cáo DMCA</a></li>
+<li class=""><a class="hover:text-black transition-colors" href="#">Liên Hệ Kỹ Thuật</a></li>
+</ul>
+</div>
+</div>
+<!-- Bottom Bar -->
+<div class="pt-8 border-t border-neutral-200/60 flex flex-col sm:flex-row items-center justify-between gap-4 text-[12px] text-neutral-400">
+<p class="">© 2025 VideoNhanh Engine. Tất cả các quyền được bảo lưu.</p>
+<div class="flex items-center gap-4">
+<span class="flex items-center gap-1.5">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            Velox Engine v2.4 Online
+          </span>
+<span class="">•</span>
+<span class="">Tokyo / Singapore Clusters</span>
+</div>
+</div>
+</div>
+</footer>
+<!-- Script for Accordion and URL Detection -->
+<script>
+    (function() {
+      // 1. FAQ Accordion
+      const faqItems = document.querySelectorAll('.faq-item');
+      faqItems.forEach(item => {
+        const toggle = item.querySelector('.faq-toggle');
+        const content = item.querySelector('.faq-content');
+        const arrow = item.querySelector('.faq-arrow');
+        
+        toggle.addEventListener('click', () => {
+          const isOpen = !content.classList.contains('hidden');
+          
+          faqItems.forEach(otherItem => {
+            if (otherItem !== item) {
+              otherItem.querySelector('.faq-content').classList.add('hidden');
+              otherItem.querySelector('.faq-arrow').classList.remove('rotate-180');
+            }
+          });
+
+          if (isOpen) {
+            content.classList.add('hidden');
+            arrow.classList.remove('rotate-180');
+          } else {
+            content.classList.remove('hidden');
+            arrow.classList.add('rotate-180');
+          }
+        });
+      });
+
+      // 2. Paste Clipboard Listener
+      const pasteBtn = document.getElementById('paste-btn');
+      const input = document.getElementById('video-url-input');
+      const platformIcon = document.getElementById('platform-icon');
+
+      if (pasteBtn && input) {
+        pasteBtn.addEventListener('click', async () => {
+          try {
+            if (navigator.clipboard && navigator.clipboard.readText) {
+              const text = await navigator.clipboard.readText();
+              if (text) {
+                input.value = text;
+                detectPlatform(text);
+              }
+            } else {
+              input.focus();
+              input.select();
+            }
+          } catch (err) {
+            input.focus();
+          }
+        });
+
+        input.addEventListener('input', (e) => {
+          detectPlatform(e.target.value);
+        });
+      }
+
+      function detectPlatform(val) {
+        if (!platformIcon) return;
+        const lower = (val || '').toLowerCase();
+        if (lower.includes('tiktok') || lower.includes('douyin')) {
+          platformIcon.textContent = 'play_circle';
+        } else if (lower.includes('youtube') || lower.includes('youtu.be')) {
+          platformIcon.textContent = 'smart_display';
+        } else if (lower.includes('facebook') || lower.includes('fb.watch')) {
+          platformIcon.textContent = 'public';
+        } else if (lower.includes('instagram')) {
+          platformIcon.textContent = 'camera';
+        } else if (lower.includes('twitter') || lower.includes('x.com')) {
+          platformIcon.textContent = 'tag';
+        } else {
+          platformIcon.textContent = 'link';
+        }
+      }
+
+      // 3. Fetch Trigger
+      const fetchBtn = document.getElementById('fetch-btn');
+      if (fetchBtn) {
+        fetchBtn.addEventListener('click', () => {
+          const originalText = fetchBtn.innerHTML;
+          fetchBtn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">refresh</span><span>Đang xử lý...</span>';
+          setTimeout(() => {
+            fetchBtn.innerHTML = originalText;
+            window.scrollTo({ top: 380, behavior: 'smooth' });
+          }, 500);
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
