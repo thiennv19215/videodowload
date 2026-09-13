@@ -7,7 +7,7 @@ echo  - Frontend Web: http://localhost:3000 (Next.js)
 echo ====================================================
 
 start "Backend API (FastAPI :8001)" cmd /k "python -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload"
-start "Frontend Web (Next.js :3000)" cmd /k "pnpm --filter web dev"
+start "Frontend Web (Next.js :3000)" cmd /k "pnpm --dir web dev"
 
 echo.
 echo ====================================================

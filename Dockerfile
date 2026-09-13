@@ -1,3 +1,16 @@
+FROM node:22-bookworm-slim AS web-build
+
+WORKDIR /app
+RUN corepack enable
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY web/package.json ./web/package.json
+RUN pnpm install --frozen-lockfile
+
+COPY web ./web
+ENV NEXT_PUBLIC_API_BASE_URL=
+RUN pnpm --dir web build
+
 # Sử dụng Python 3.11 Slim làm base image
 FROM python:3.11-slim-bookworm
 
@@ -28,6 +41,7 @@ RUN python -m pip install --no-cache-dir --upgrade pip==26.2.1 setuptools==83.0.
 
 # Copy toàn bộ mã nguồn
 COPY --chown=appuser:appuser . .
+COPY --from=web-build --chown=appuser:appuser /app/web/out ./web/out
 
 # Tạo thư mục lưu trữ video download
 RUN mkdir -p /app/downloads /app/state \

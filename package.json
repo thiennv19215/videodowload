@@ -3,10 +3,10 @@
   "version": "2.0.0",
   "private": true,
   "scripts": {
-    "dev": "concurrently -n \"BACKEND,FRONTEND\" -c \"cyan.bold,green.bold\" \"python -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload\" \"pnpm --filter web dev\"",
+    "dev": "concurrently -n \"BACKEND,FRONTEND\" -c \"cyan.bold,green.bold\" \"python -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload\" \"pnpm --dir web dev\"",
     "dev:api": "python -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload",
-    "dev:web": "pnpm --filter web dev",
-    "build": "pnpm --filter web build"
+    "dev:web": "pnpm --dir web dev",
+    "build": "pnpm --dir web build"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

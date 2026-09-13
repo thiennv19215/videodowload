@@ -21,7 +21,7 @@ interface HeroDownloaderProps {
 }
 
 export function HeroDownloader({ onExtract, isLoading }: HeroDownloaderProps) {
-  const [url, setUrl] = useState("https://www.tiktok.com/@creative_creator/video/73910294829104");
+  const [url, setUrl] = useState("");
   const [selectedFormat, setSelectedFormat] = useState<"mp4" | "mp3" | "split">("mp4");
 
   const detected = detectPlatform(url);

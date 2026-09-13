@@ -117,11 +117,10 @@ export const MOCK_DEMO_RESULT: VideoExtractResult = {
 };
 
 export async function extractVideo(url: string): Promise<VideoExtractResult> {
-  const backendBase =
-    process.env.NEXT_PUBLIC_API_BASE_URL !== undefined && process.env.NEXT_PUBLIC_API_BASE_URL !== ""
-      ? process.env.NEXT_PUBLIC_API_BASE_URL
-      : (typeof window !== "undefined" ? "" : "http://localhost:8001");
-  
+  // Keep the production static build same-origin. Split local development can
+  // set NEXT_PUBLIC_API_BASE_URL=http://localhost:8001 in web/.env.local.
+  const backendBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/$/, "");
+
   try {
     const res = await fetch(`${backendBase}/api/extract`, {
       method: "POST",
@@ -131,22 +130,20 @@ export async function extractVideo(url: string): Promise<VideoExtractResult> {
 
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({}));
-      const message = errorData?.detail?.message || errorData?.detail || `Lỗi máy chủ (${res.status})`;
+      const detail = errorData?.detail;
+      const message =
+        (typeof detail === "object" && detail?.message) ||
+        (typeof detail === "string" && detail) ||
+        `Lỗi máy chủ (${res.status})`;
       throw new Error(message);
     }
 
     const data: VideoExtractResult = await res.json();
     return data;
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Không thể kết nối đến máy chủ";
-    // If backend is not running, return mock demo result if user is testing with mock or empty
-    if (message.includes("Failed to fetch") || message.includes("ECONNREFUSED") || message.includes("NetworkError")) {
-      console.warn("Backend unavailable, using fallback preview dataset for testing UI:", message);
-      return {
-        ...MOCK_DEMO_RESULT,
-        webpage_url: url || MOCK_DEMO_RESULT.webpage_url,
-      };
+    if (err instanceof TypeError) {
+      throw new Error("Không thể kết nối đến máy chủ. Vui lòng kiểm tra service backend đang chạy.");
     }
-    throw new Error(message);
+    throw new Error(err instanceof Error ? err.message : "Không thể kết nối đến máy chủ");
   }
 }

@@ -1,13 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
 import {
   Download,
   Play,
-  CheckCircle2,
   ExternalLink,
-  Volume2,
   Video,
   Share2,
 } from "lucide-react";
@@ -29,7 +26,7 @@ export function ResultCard({ result }: ResultCardProps) {
       toast.success(`Đang mở liên kết tải ${format.label || format.ext}`);
       window.open(format.download_url, "_blank");
     } else {
-      toast.info(`Bản demo: Tải về format ${format.label || format.ext.toUpperCase()} thành công!`);
+      toast.error(`Liên kết tải ${format.label || format.ext.toUpperCase()} không khả dụng`);
     }
   };
 
@@ -39,9 +36,6 @@ export function ResultCard({ result }: ResultCardProps) {
       toast.success("Đã sao chép liên kết video!");
     }
   };
-
-  const videoFormats = result.formats.filter((f) => f.type === "video" || f.has_video);
-  const audioFormats = result.formats.filter((f) => f.type === "audio" || (!f.has_video && f.has_audio));
 
   return (
     <section className="w-full max-w-[1140px] mx-auto px-6 pb-16">

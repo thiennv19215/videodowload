@@ -12,11 +12,11 @@ import { FaqSection } from "@/components/faq-section";
 import { BottomCta } from "@/components/bottom-cta";
 import { Footer } from "@/components/footer";
 import { Toaster, toast } from "sonner";
-import { MOCK_DEMO_RESULT, extractVideo } from "@/lib/api-client";
+import { extractVideo } from "@/lib/api-client";
 import { VideoExtractResult } from "@/types/video";
 
 export default function Home() {
-  const [result, setResult] = useState<VideoExtractResult>(MOCK_DEMO_RESULT);
+  const [result, setResult] = useState<VideoExtractResult | null>(null);
   const [loading, setLoading] = useState(false);
 
   const handleExtract = async (url: string) => {

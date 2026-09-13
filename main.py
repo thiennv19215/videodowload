@@ -6,6 +6,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -156,7 +157,19 @@ if (WEB_OUT_DIR / "_next").is_dir():
 
 def _public_base_url(request: Request) -> str:
     configured = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
-    return configured or str(request.base_url).rstrip("/")
+    request_base = str(request.base_url).rstrip("/")
+    if not configured:
+        return request_base
+
+    # Keep local development links local even when the shared .env contains a
+    # production PUBLIC_BASE_URL. Otherwise the browser receives tokens issued
+    # by this local process but points them at the production hostname.
+    request_host = (request.url.hostname or "").lower().rstrip(".")
+    configured_host = (urlparse(configured).hostname or "").lower().rstrip(".")
+    local_hosts = {"localhost", "127.0.0.1", "::1"}
+    if request_host in local_hosts and configured_host not in local_hosts:
+        return request_base
+    return configured
 
 
 @app.get("/", include_in_schema=False)
