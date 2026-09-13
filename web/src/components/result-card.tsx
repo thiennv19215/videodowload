@@ -106,17 +106,17 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
     : "< 1s";
 
   return (
-    <section id="result-section" className="w-full max-w-[1140px] mx-auto px-6 pb-16">
-      <div className="w-full bg-white rounded-2xl p-6 sm:p-8 shadow-[0_4px_30px_rgba(0,0,0,0.05)] border border-neutral-200/80 transition-all">
+    <section id="result-section" className="w-full max-w-[1140px] mx-auto px-4 sm:px-6 pb-12 sm:pb-16">
+      <div className="w-full bg-white rounded-2xl p-4 sm:p-6 md:p-8 shadow-[0_4px_30px_rgba(0,0,0,0.05)] border border-neutral-200/80 transition-all">
         {/* Card Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-5 mb-6 border-b border-neutral-100">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 pb-3 sm:pb-5 mb-4 sm:mb-6 border-b border-neutral-100">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-            <span className="text-[12px] font-medium uppercase tracking-wider text-neutral-700">
+            <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+            <span className="text-[11px] sm:text-[12px] font-medium uppercase tracking-wider text-neutral-700">
               Đã Phân Tích Dữ Liệu Thành Công
             </span>
           </div>
-          <div className="flex items-center gap-3 text-[12px] font-mono text-neutral-500">
+          <div className="flex items-center gap-2 sm:gap-3 text-[11px] sm:text-[12px] font-mono text-neutral-500">
             {result.video_id && (
               <>
                 <span>
@@ -131,7 +131,7 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 items-start">
           {/* Thumbnail & Video Metadata */}
           <div className="lg:col-span-5 flex flex-col gap-4">
             {playingPreview ? (
@@ -252,9 +252,9 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
 
           {/* Download Options List */}
           <div className="lg:col-span-7 flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1">
               <div className="flex items-center gap-1.5">
-                <span className="font-semibold text-[14px] text-neutral-900">
+                <span className="font-semibold text-[13px] sm:text-[14px] text-neutral-900">
                   Tùy Chọn Tải Xuống
                 </span>
                 <span className="text-[11px] text-neutral-400">
@@ -263,11 +263,11 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
               </div>
 
               {/* Format Filter Tabs inside Result Card */}
-              <div className="flex items-center gap-1 bg-neutral-100 p-0.5 rounded-lg text-[11px] font-medium">
+              <div className="flex items-center gap-1 bg-neutral-100 p-0.5 rounded-lg text-[11px] font-medium overflow-x-auto no-scrollbar w-full sm:w-auto py-0.5">
                 <button
                   type="button"
                   onClick={() => setActiveTab("all")}
-                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer shrink-0 ${
                     activeTab === "all"
                       ? "bg-white text-neutral-900 shadow-sm"
                       : "text-neutral-600 hover:text-neutral-900"
@@ -278,7 +278,7 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                 <button
                   type="button"
                   onClick={() => setActiveTab("video")}
-                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
                     activeTab === "video"
                       ? "bg-white text-neutral-900 shadow-sm"
                       : "text-neutral-600 hover:text-neutral-900"
@@ -289,7 +289,7 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                 <button
                   type="button"
                   onClick={() => setActiveTab("audio")}
-                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 ${
+                  className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
                     activeTab === "audio"
                       ? "bg-white text-neutral-900 shadow-sm"
                       : "text-neutral-600 hover:text-neutral-900"
@@ -310,11 +310,11 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                 return (
                   <div
                     key={format.format_id || index}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-[#f9f9f9] border border-neutral-200/70 hover:border-neutral-300 transition-all gap-3"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between p-3 sm:p-3.5 rounded-xl bg-[#f9f9f9] border border-neutral-200/70 hover:border-neutral-300 transition-all gap-2.5 sm:gap-3"
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                       <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center font-mono text-[12px] font-semibold shrink-0 ${
+                        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center font-mono text-[11px] sm:text-[12px] font-semibold shrink-0 ${
                           isPrimary
                             ? "bg-black text-white"
                             : "bg-white border border-neutral-200 text-neutral-800"
@@ -322,22 +322,22 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                       >
                         {isAudio ? "MP3" : is4K ? "4K" : "MP4"}
                       </div>
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[14px] font-semibold text-neutral-900">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                          <span className="text-[13px] sm:text-[14px] font-semibold text-neutral-900 truncate">
                             {format.label || (isAudio ? "Audio Track" : `${format.height || 1080}p Video`)}
                           </span>
                           {format.direct_url ? (
-                            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                               Siêu Tốc CDN
                             </span>
                           ) : null}
-                          <span className="bg-neutral-200 text-neutral-800 text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase">
+                          <span className="bg-neutral-200 text-neutral-800 text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase shrink-0">
                             {isAudio ? "Âm Thanh" : is4K ? "4K UHD" : format.has_audio ? "Hình & Tiếng" : "Chỉ Video"}
                           </span>
                         </div>
-                        <span className="text-[12px] text-neutral-500">
+                        <span className="text-[11px] sm:text-[12px] text-neutral-500 block pt-0.5">
                           {format.ext.toUpperCase()} • {formatBytes(format.filesize)}
                         </span>
                       </div>
@@ -346,7 +346,7 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                     <Button
                       onClick={() => handleDownload(format)}
                       variant={isPrimary ? "default" : "outline"}
-                      className={`gap-1.5 px-4 py-2 rounded-full text-[12px] font-medium shrink-0 h-9 cursor-pointer ${
+                      className={`w-full sm:w-auto gap-1.5 px-4 py-2 rounded-full text-[12px] font-medium shrink-0 h-9 cursor-pointer transition-all ${
                         isPrimary
                           ? "bg-black hover:bg-neutral-800 text-white shadow-sm"
                           : "bg-white hover:bg-neutral-100 text-neutral-800"

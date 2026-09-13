@@ -67,7 +67,7 @@ export default function Home() {
       <Header />
 
       {/* Main Content */}
-      <main className="w-full flex-1 pt-20 pb-16">
+      <main className="w-full flex-1 pt-14 sm:pt-20 pb-12 sm:pb-16">
         {/* Hero & Downloader Input */}
         <HeroDownloader
           onExtract={handleExtract}
