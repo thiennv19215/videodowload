@@ -5,10 +5,8 @@ import {
   Zap,
   Link as LinkIcon,
   ClipboardPaste,
-  ArrowRight,
   Video,
   Music,
-  Activity,
   Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -60,49 +58,15 @@ export function HeroDownloader({
 
   return (
     <section className="w-full max-w-[1140px] mx-auto px-6 pt-16 pb-12 flex flex-col items-center text-center">
-      {/* Announcement Pill Badge */}
-      <a
-        href="#downloader"
-        className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white border border-neutral-200 text-neutral-800 text-[12px] font-medium mb-8 shadow-[0_1px_2px_rgba(0,0,0,0.04)] hover:border-neutral-300 transition-colors"
-      >
-        <span className="px-1.5 py-0.5 rounded-full bg-black text-white text-[10px] font-semibold tracking-wider uppercase">
-          MỚI
-        </span>
-        <span className="text-neutral-600">
-          VideoNhanh v2.4 ra mắt: Hỗ trợ 4K &amp; âm thanh 320kbps
-        </span>
-        <ArrowRight className="w-3.5 h-3.5 text-neutral-400" />
-      </a>
-
       {/* Bold Minimal Headline */}
       <h1 className="text-4xl sm:text-6xl md:text-[68px] font-semibold tracking-[-0.04em] text-[#09090b] leading-[1.08] max-w-4xl mb-6">
         Tải Video Đa Nền Tảng<br className="hidden sm:inline" /> Không Watermark Trong 3 Giây
       </h1>
 
       {/* Subtitle */}
-      <p className="text-[16px] sm:text-[17px] text-[#71717a] max-w-2xl mb-9 leading-relaxed font-normal">
+      <p className="text-[16px] sm:text-[17px] text-[#71717a] max-w-2xl mb-10 leading-relaxed font-normal">
         Hỗ trợ tải video chất lượng gốc 4K, Full HD từ TikTok, Facebook Reels, YouTube, Instagram và hơn 50+ nền tảng khác. Hoàn toàn miễn phí và tốc độ cao.
       </p>
-
-      {/* Dual Action Buttons */}
-      <div className="flex flex-wrap items-center justify-center gap-3 mb-12">
-        <Button
-          variant="pill"
-          size="lg"
-          className="text-[13px] font-medium px-6 h-11"
-          asChild
-        >
-          <a href="#downloader">Bắt Đầu Tải Ngay</a>
-        </Button>
-        <Button
-          variant="pill-outline"
-          size="lg"
-          className="text-[13px] font-medium px-6 h-11"
-          asChild
-        >
-          <a href="#tinh-nang">Khám Phá Tính Năng</a>
-        </Button>
-      </div>
 
       {/* Core URL Input Floating Card */}
       <div

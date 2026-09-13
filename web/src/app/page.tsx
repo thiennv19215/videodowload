@@ -4,12 +4,6 @@ import React, { useState } from "react";
 import { Header } from "@/components/header";
 import { HeroDownloader, FormatFilterType } from "@/components/hero-downloader";
 import { ResultCard } from "@/components/result-card";
-import { TrustStrip } from "@/components/trust-strip";
-import { FeaturesGrid } from "@/components/features-grid";
-import { PlatformsGrid } from "@/components/platforms-grid";
-import { HowItWorks } from "@/components/how-it-works";
-import { FaqSection } from "@/components/faq-section";
-import { BottomCta } from "@/components/bottom-cta";
 import { Footer } from "@/components/footer";
 import { Toaster, toast } from "sonner";
 import { extractVideo } from "@/lib/api-client";
@@ -46,7 +40,7 @@ export default function Home() {
       <Header />
 
       {/* Main Content */}
-      <main className="w-full flex-1 pt-20">
+      <main className="w-full flex-1 pt-20 pb-16">
         {/* Hero & Downloader Input */}
         <HeroDownloader
           onExtract={handleExtract}
@@ -57,24 +51,6 @@ export default function Home() {
 
         {/* Video Result Card */}
         {result && <ResultCard result={result} initialFilter={activeFilter} />}
-
-        {/* Trust Badges */}
-        <TrustStrip />
-
-        {/* Smart Technology Features */}
-        <FeaturesGrid />
-
-        {/* Supported Platforms */}
-        <PlatformsGrid />
-
-        {/* 3-Step Guide */}
-        <HowItWorks />
-
-        {/* FAQs Accordion */}
-        <FaqSection />
-
-        {/* Bottom Call to Action */}
-        <BottomCta />
       </main>
 
       {/* Footer */}

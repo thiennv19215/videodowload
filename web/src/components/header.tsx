@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { Zap, Download } from "lucide-react";
+import { Zap, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export function Header() {
@@ -18,55 +18,21 @@ export function Header() {
           </span>
         </Link>
 
-        <nav className="hidden md:flex items-center gap-7">
-          <a
-            href="#downloader"
-            className="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors"
-          >
-            TikTok
-          </a>
-          <a
-            href="#downloader"
-            className="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors"
-          >
-            Facebook
-          </a>
-          <a
-            href="#downloader"
-            className="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors"
-          >
-            YouTube 4K
-          </a>
-          <a
-            href="#downloader"
-            className="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors"
-          >
-            Instagram
-          </a>
-          <a
-            href="#downloader"
-            className="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors"
-          >
-            Công cụ MP3
-          </a>
-          <a
-            href="#tinh-nang"
-            className="text-[13px] font-medium text-neutral-600 hover:text-black transition-colors"
-          >
-            Tính Năng
-          </a>
-        </nav>
-
         <div className="flex items-center gap-3">
           <Button
-            variant="pill"
+            variant="outline"
             size="sm"
-            className="text-[13px] font-medium h-8 px-4"
+            className="text-[12px] font-medium h-8 px-3.5 rounded-full border-neutral-300 hover:bg-neutral-100 cursor-pointer"
             asChild
           >
-            <a href="#downloader" className="flex items-center gap-1.5">
-              <Download className="w-3.5 h-3.5" />
-              <span>Tải Ứng Dụng</span>
+            <a
+              href="/docs"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 text-neutral-700"
+            >
+              <span>API Swagger</span>
+              <ExternalLink className="w-3 h-3 text-neutral-400" />
             </a>
           </Button>
         </div>
