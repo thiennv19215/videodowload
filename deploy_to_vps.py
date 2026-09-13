@@ -36,7 +36,11 @@ def ssh_args(private_key: Path, public_ip: str) -> list[str]:
         "-i",
         str(private_key),
         "-o",
-        "StrictHostKeyChecking=accept-new",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=15",
         f"{SSH_USER}@{public_ip}",
     ]
 
@@ -47,7 +51,11 @@ def scp_args(private_key: Path) -> list[str]:
         "-i",
         str(private_key),
         "-o",
-        "StrictHostKeyChecking=accept-new",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=15",
     ]
 
 
@@ -127,6 +135,7 @@ def main() -> None:
         )
 
         authorize_ssh()
+        print("[*] Creating remote release directory...", flush=True)
         run(
             ssh_args(private_key_path, public_ip)
             + [f"mkdir -p {REMOTE_BASE}/shared {REMOTE_BASE}/releases {release_dir}"]
@@ -136,11 +145,13 @@ def main() -> None:
             local_env = Path(".env")
             if not local_env.is_file():
                 raise RuntimeError("DEPLOY_UPLOAD_ENV is enabled but local .env is missing")
+            print("[*] Uploading local .env to remote shared...", flush=True)
             run(
                 scp_args(private_key_path)
                 + [str(local_env), f"{SSH_USER}@{public_ip}:{REMOTE_BASE}/shared/.env"]
             )
 
+        print("[*] Uploading release archive...", flush=True)
         run(
             scp_args(private_key_path)
             + [str(archive_path), f"{SSH_USER}@{public_ip}:{remote_archive}"]
