@@ -178,6 +178,24 @@ def stream_target(token: str) -> dict:
     return payload
 
 
+def resolve_direct_redirect(token: str) -> str | None:
+    """Kiểm tra token có đủ điều kiện chuyển hướng tải trực tiếp (307 redirect) không."""
+    import core.lightweight_api as _api
+    store = getattr(_api, "token_store", token_store)
+    try:
+        payload = store.get(token, "stream")
+    except Exception:
+        return None
+    if not payload.get("can_redirect") or payload.get("audio_url"):
+        return None
+    try:
+        reserved = stream_target(token)
+        url = str(reserved.get("url") or "").strip()
+        return url or None
+    except Exception:
+        return None
+
+
 def _refresh_stream_payload(
     token: str,
     payload: dict,

@@ -29,6 +29,7 @@ from core.stream import (
     max_download_bytes,
     open_stream_proxy,
     release_stream_slot,
+    resolve_direct_redirect,
     stream_target,
     token_store,
 )
@@ -49,6 +50,7 @@ __all__ = [  # noqa: RUF022 - exports are grouped by subsystem for compatibility
     "acquire_stream_slot",
     "release_stream_slot",
     "stream_target",
+    "resolve_direct_redirect",
     "open_stream_proxy",
     "iter_stream_proxy",
     # Services

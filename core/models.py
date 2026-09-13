@@ -184,6 +184,7 @@ class MediaFormatResponse(BaseModel):
     height: int | None = None
     has_video: bool
     has_audio: bool
+    direct_url: str | None = None
 
 
 class ExtractResponse(BaseModel):

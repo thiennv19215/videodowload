@@ -20,6 +20,7 @@ from core.lightweight_api import (
     extract_video,
     iter_stream_proxy,
     open_stream_proxy,
+    resolve_direct_redirect,
     stream_target,
 )
 from core.models import ExtractResponse
@@ -430,6 +431,55 @@ class LightweightApiTests(unittest.TestCase):
             self.assertRaises(UpstreamStreamError),
         ):
             b"".join(iter_stream_proxy(response))
+
+    def test_direct_redirect_resolution_and_endpoint(self):
+        store = ExpiringTokenStore()
+        direct_token = store.issue(
+            "stream",
+            {
+                "url": "https://v16-webapp-prime.tiktok.com/video.mp4",
+                "can_redirect": True,
+                "title": "TikTok Direct",
+            },
+        )
+        indirect_token = store.issue(
+            "stream",
+            {
+                "url": "https://rr1---sn-abc.googlevideo.com/videoplayback",
+                "can_redirect": False,
+                "title": "YouTube Proxy",
+            },
+        )
+        merged_token = store.issue(
+            "stream",
+            {
+                "url": "https://video.xx.fbcdn.net/v/t39/video.mp4",
+                "audio_url": "https://video.xx.fbcdn.net/v/t39/audio.mp4",
+                "can_redirect": True,
+                "title": "Facebook Merged",
+            },
+        )
+
+        with patch("core.lightweight_api.token_store", store):
+            self.assertEqual(
+                resolve_direct_redirect(direct_token),
+                "https://v16-webapp-prime.tiktok.com/video.mp4",
+            )
+            self.assertIsNone(resolve_direct_redirect(indirect_token))
+            self.assertIsNone(resolve_direct_redirect(merged_token))
+
+        from fastapi.testclient import TestClient
+        client = TestClient(main.app)
+
+        with patch("main.resolve_direct_redirect", return_value="https://v16-webapp-prime.tiktok.com/video.mp4"):
+            res = client.get(f"/api/v1/stream?t={direct_token}&direct=1", follow_redirects=False)
+            self.assertEqual(res.status_code, 307)
+            self.assertEqual(res.headers["location"], "https://v16-webapp-prime.tiktok.com/video.mp4")
+
+            with patch.dict(os.environ, {"STREAM_DELIVERY_MODE": "auto_redirect"}):
+                res2 = client.get(f"/api/v1/stream?t={direct_token}", follow_redirects=False)
+                self.assertEqual(res2.status_code, 307)
+                self.assertEqual(res2.headers["location"], "https://v16-webapp-prime.tiktok.com/video.mp4")
 
 
 if __name__ == "__main__":

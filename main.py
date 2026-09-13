@@ -32,6 +32,7 @@ from core.lightweight_api import (
     iter_stream_proxy,
     open_stream_proxy,
     release_stream_slot,
+    resolve_direct_redirect,
 )
 from core.models import (
     BatchDownloadRequest,
@@ -362,7 +363,14 @@ def extract_batch_videos(req: BatchDownloadRequest, request: Request):
 def stream_resolved_format(
     t: str,
     range_header: str | None = Header(None, alias="Range"),
+    direct: int = 0,
 ):
+    delivery_mode = os.getenv("STREAM_DELIVERY_MODE", "proxy").lower().strip()
+    if direct == 1 or delivery_mode in {"auto_redirect", "redirect"}:
+        redirect_url = resolve_direct_redirect(t)
+        if redirect_url:
+            return RedirectResponse(url=redirect_url, status_code=307)
+
     if not acquire_stream_slot():
         raise HTTPException(status_code=503, detail="Dịch vụ stream đang bận, vui lòng thử lại")
     try:

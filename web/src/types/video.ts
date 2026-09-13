@@ -29,6 +29,8 @@ export interface MediaFormat {
   filesize?: number | null;
   download_url: string;
   stream_url: string;
+  direct_url?: string | null;
+  is_direct?: boolean;
   format_id?: string;
   height?: number | null;
   has_video: boolean;

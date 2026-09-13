@@ -286,6 +286,34 @@ def _published_at(info: dict) -> str | None:
     return None
 
 
+DIRECT_CDN_HOSTS = (
+    "byteoversea.com",
+    "tiktokcdn.com",
+    "tiktokv.com",
+    "ibytedtos.com",
+    "snssdk.com",
+    "amemv.com",
+    "fbcdn.net",
+    "facebook.com",
+    "twimg.com",
+    "cdninstagram.com",
+)
+
+
+def _is_direct_cdn_url(url: str, headers: dict | None = None) -> bool:
+    if not url or not url.startswith(("http://", "https://")):
+        return False
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not any(host == d or host.endswith(f".{d}") for d in DIRECT_CDN_HOSTS):
+        return False
+    clean_headers = headers or {}
+    referer = str(clean_headers.get("Referer") or clean_headers.get("referer") or "").lower()
+    if referer and ("ssstik.io" in referer or "snaptik" in referer):
+        return False
+    return True
+
+
 def _user_metadata(info: dict) -> dict:
     raw_provider_user = info.get("_user")
     provider_user: dict = raw_provider_user if isinstance(raw_provider_user, dict) else {}
@@ -436,6 +464,8 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
 
         output_ext = "mp4" if merge_audio else ext
         common_headers = info.get("http_headers") or {}
+        is_direct = not merge_audio and _is_direct_cdn_url(item["url"], item.get("http_headers"))
+        direct_url = item["url"] if is_direct else None
         token = token_store.issue(
             "stream",
             {
@@ -445,6 +475,7 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
                     info.get("_source_url") or info.get("webpage_url") or ""
                 ),
                 "provider": str(info.get("_link_provider") or "yt-dlp"),
+                "can_redirect": is_direct,
                 "headers": {
                     **common_headers,
                     **(item.get("http_headers") or {}),
@@ -475,6 +506,7 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
                 or None,
                 "download_url": f"{base_url}{stream_path}?t={quote(token)}",
                 "stream_url": f"{base_url}{stream_path}?t={quote(token)}",
+                "direct_url": direct_url,
                 "format_id": str(item.get("format_id") or ""),
                 "height": height,
                 "has_video": kind in {"combined", "video_only"},

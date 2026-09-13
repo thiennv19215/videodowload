@@ -66,11 +66,20 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
       toast.info("Đang xử lý tải định dạng này, vui lòng chờ trong giây lát...");
       return;
     }
-    if (format.download_url && format.download_url !== "#") {
+    const targetUrl = (format.direct_url && format.direct_url.trim() !== "")
+      ? format.direct_url
+      : format.download_url;
+
+    if (targetUrl && targetUrl !== "#") {
       setDownloadingId(key);
-      toast.success(`Đang mở tải ${format.label || format.ext}`);
+      const isDirect = Boolean(format.direct_url && format.direct_url.trim() !== "");
+      toast.success(
+        isDirect
+          ? `Đang kết nối tải trực tiếp CDN siêu tốc cho ${format.label || format.ext}`
+          : `Đang mở tải ${format.label || format.ext}`
+      );
       const a = document.createElement("a");
-      a.href = format.download_url;
+      a.href = targetUrl;
       a.download = "";
       a.target = "_blank";
       a.rel = "noopener noreferrer";
@@ -314,10 +323,16 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                         {isAudio ? "MP3" : is4K ? "4K" : "MP4"}
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[14px] font-semibold text-neutral-900">
                             {format.label || (isAudio ? "Audio Track" : `${format.height || 1080}p Video`)}
                           </span>
+                          {format.direct_url ? (
+                            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              Siêu Tốc CDN
+                            </span>
+                          ) : null}
                           <span className="bg-neutral-200 text-neutral-800 text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase">
                             {isAudio ? "Âm Thanh" : is4K ? "4K UHD" : format.has_audio ? "Hình & Tiếng" : "Chỉ Video"}
                           </span>
