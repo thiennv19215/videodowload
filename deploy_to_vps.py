@@ -27,12 +27,14 @@ if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", SSH_USER):
 
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    kwargs.setdefault("stdin", subprocess.DEVNULL)
     return subprocess.run(command, check=True, **kwargs)
 
 
 def ssh_args(private_key: Path, public_ip: str) -> list[str]:
     return [
         "ssh",
+        "-n",
         "-i",
         str(private_key),
         "-o",
@@ -213,6 +215,7 @@ exit 1
     print("[*] Executing remote deployment script...", flush=True)
     process = subprocess.Popen(
         ssh_args(private_key_path, public_ip) + [remote_setup],
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
