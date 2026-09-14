@@ -4,6 +4,7 @@ import React, { useState, useRef } from "react";
 import { Header } from "@/components/header";
 import { HeroDownloader, FormatFilterType } from "@/components/hero-downloader";
 import { ResultCard } from "@/components/result-card";
+import { ContentSections } from "@/components/content-sections";
 import { Footer } from "@/components/footer";
 import { Toaster, toast } from "sonner";
 import { extractVideo } from "@/lib/api-client";
@@ -78,6 +79,9 @@ export default function Home() {
 
         {/* Video Result Card */}
         {result && <ResultCard result={result} initialFilter={activeFilter} />}
+
+        {/* SEO, Value Proposition, FAQs & DMCA Disclaimer */}
+        <ContentSections />
       </main>
 
       {/* Footer */}
