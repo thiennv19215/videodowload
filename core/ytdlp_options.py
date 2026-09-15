@@ -2,10 +2,16 @@ import os
 from typing import Any
 
 from core.security import detect_video_platform
+from yt_dlp.networking.impersonate import ImpersonateTarget
 
 
 def apply_ytdlp_access_options(options: dict[str, Any], url: str) -> dict[str, Any]:
     """Apply shared proxy/cookie settings to every active yt-dlp code path."""
+    if detect_video_platform(url) == "tiktok":
+        impersonate = os.getenv("TIKTOK_IMPERSONATE", "chrome").strip()
+        if impersonate:
+            options["impersonate"] = ImpersonateTarget.from_str(impersonate)
+
     proxy = os.getenv("YTDLP_PROXY", "").strip()
     if proxy:
         options["proxy"] = proxy

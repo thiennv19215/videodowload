@@ -4,9 +4,19 @@ import unittest
 from unittest.mock import patch
 
 from core.ytdlp_options import apply_ytdlp_access_options, ytdlp_access_snapshot
+from yt_dlp.networking.impersonate import ImpersonateTarget
 
 
 class YtDlpOptionsTests(unittest.TestCase):
+    def test_tiktok_uses_browser_impersonation_by_default(self):
+        with patch.dict(os.environ, {"TIKTOK_IMPERSONATE": "chrome"}, clear=False):
+            options = apply_ytdlp_access_options(
+                {},
+                "https://www.tiktok.com/@demo/video/123",
+            )
+
+        self.assertEqual(options["impersonate"], ImpersonateTarget.from_str("chrome"))
+
     def test_youtube_uses_proxy_and_youtube_specific_cookie_file(self):
         with tempfile.NamedTemporaryFile() as cookie_file, patch.dict(
             os.environ,
