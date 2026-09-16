@@ -95,8 +95,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Accept", "Authorization", "Content-Type", "Range", "X-API-Key"],
     expose_headers=["X-Request-ID", "X-RateLimit-Remaining", "Retry-After"],
 )
 
