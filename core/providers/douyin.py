@@ -7,6 +7,8 @@ from urllib.request import Request, build_opener
 from core.providers.base import BaseProvider, ProviderError
 from core.security import (
     DOUYIN_HOSTS,
+    PinnedHTTPHandler,
+    PinnedHTTPSHandler,
     PublicNetworkRedirectHandler,
     url_matches_hosts,
     validate_public_http_url,
@@ -38,7 +40,11 @@ class DouyinProvider(BaseProvider):
                 headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X)"},
             )
             try:
-                opener = build_opener(PublicNetworkRedirectHandler())
+                opener = build_opener(
+                    PinnedHTTPHandler(),
+                    PinnedHTTPSHandler(),
+                    PublicNetworkRedirectHandler(),
+                )
                 with opener.open(req, timeout=10) as resp:
                     resolved = resp.geturl()
                     match = (
@@ -64,7 +70,11 @@ class DouyinProvider(BaseProvider):
             },
         )
         try:
-            opener = build_opener(PublicNetworkRedirectHandler())
+            opener = build_opener(
+                PinnedHTTPHandler(),
+                PinnedHTTPSHandler(),
+                PublicNetworkRedirectHandler(),
+            )
             with opener.open(request, timeout=10) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except Exception as exc:

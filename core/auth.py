@@ -102,7 +102,10 @@ def authenticate_backend_key(
         try:
             matched_client_id = dynamic_api_key_store.authenticate(supplied) or ""
         except ApiKeyStoreError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            raise HTTPException(
+                status_code=503,
+                detail="Kho API key tạm thời không khả dụng",
+            ) from exc
     if not matched_client_id:
         if not configured and not dynamic_api_key_store.enabled:
             raise HTTPException(status_code=503, detail="Server chưa cấu hình backend API key")
@@ -127,7 +130,10 @@ def require_api_key(
     try:
         allowed, remaining, retry_after = backend_api_limiter.check(principal.client_id)
     except RateLimitUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=503,
+            detail="Bộ giới hạn lưu lượng tạm thời không khả dụng",
+        ) from exc
     if not allowed:
         raise HTTPException(
             status_code=429,

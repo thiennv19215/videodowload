@@ -27,6 +27,7 @@ from core.user_agents import get_random_mobile_headers
 from core.ytdlp_options import apply_ytdlp_access_options, ytdlp_access_snapshot
 
 logger = logging.getLogger(__name__)
+DEFAULT_MAX_CONCURRENT_EXTRACTS = 4
 _batch_executor = ThreadPoolExecutor(
     max_workers=max(1, int(os.getenv("MAX_GLOBAL_BATCH_WORKERS", "20"))),
     thread_name_prefix="batch-extract",
@@ -119,7 +120,7 @@ def classify_extract_error(exc: Exception, url: str = "") -> ExtractError:
         )
 
     return ExtractError(
-        message=f"Không thể bóc dữ liệu từ URL này: {exc}",
+        message="Không thể bóc dữ liệu từ URL này. Vui lòng kiểm tra link hoặc thử lại sau",
         code="extract_failed",
         status_code=400,
         detail=str(exc),
@@ -137,7 +138,15 @@ class ExtractCoordinator:
         self._inflight: dict[str, Future[dict]] = {}
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(
-            max(1, int(os.getenv("MAX_CONCURRENT_EXTRACTS", "20")))
+            max(
+                1,
+                int(
+                    os.getenv(
+                        "MAX_CONCURRENT_EXTRACTS",
+                        str(DEFAULT_MAX_CONCURRENT_EXTRACTS),
+                    )
+                ),
+            )
         )
 
     def _purge_locked(self, now: float) -> None:
@@ -204,7 +213,15 @@ class ExtractCoordinator:
             return {
                 "cached": len(self._cache),
                 "inflight": len(self._inflight),
-                "max_concurrent": max(1, int(os.getenv("MAX_CONCURRENT_EXTRACTS", "4"))),
+                "max_concurrent": max(
+                    1,
+                    int(
+                        os.getenv(
+                            "MAX_CONCURRENT_EXTRACTS",
+                            str(DEFAULT_MAX_CONCURRENT_EXTRACTS),
+                        )
+                    ),
+                ),
             }
 
     def invalidate(self, key: str) -> bool:
@@ -464,8 +481,14 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
 
         output_ext = "mp4" if merge_audio else ext
         common_headers = info.get("http_headers") or {}
-        is_direct = not merge_audio and _is_direct_cdn_url(item["url"], item.get("http_headers"))
-        direct_url = item["url"] if is_direct else None
+        allow_direct_cdn_redirects = os.getenv(
+            "ALLOW_DIRECT_CDN_REDIRECTS", "false"
+        ).lower() in {"1", "true", "yes"}
+        is_direct = (
+            allow_direct_cdn_redirects
+            and not merge_audio
+            and _is_direct_cdn_url(item["url"], item.get("http_headers"))
+        )
         token = token_store.issue(
             "stream",
             {
@@ -506,7 +529,6 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
                 or None,
                 "download_url": f"{base_url}{stream_path}?t={quote(token)}",
                 "stream_url": f"{base_url}{stream_path}?t={quote(token)}",
-                "direct_url": direct_url,
                 "format_id": str(item.get("format_id") or ""),
                 "height": height,
                 "has_video": kind in {"combined", "video_only"},
@@ -767,8 +789,34 @@ def extract_batch(
             try:
                 _, result = future.result()
                 downloaded.append({"success": True, "source_url": item_url, **result})
+            except ExtractError as exc:
+                logger.warning(
+                    "batch extraction failed host=%s code=%s error_type=%s",
+                    urlparse(item_url).hostname or "unknown",
+                    exc.code,
+                    type(exc).__name__,
+                    exc_info=exc,
+                )
+                failed.append(
+                    {
+                        "url": item_url,
+                        "code": exc.code,
+                        "error": exc.message,
+                    }
+                )
             except Exception as exc:  # noqa: BLE001 - batch reports per-item failures.
-                failed.append({"url": item_url, "error": str(exc)})
+                logger.exception(
+                    "batch extraction failed host=%s error_type=%s",
+                    urlparse(item_url).hostname or "unknown",
+                    type(exc).__name__,
+                )
+                failed.append(
+                    {
+                        "url": item_url,
+                        "code": "extract_failed",
+                        "error": "Không thể bóc dữ liệu từ URL này. Vui lòng thử lại sau",
+                    }
+                )
             _submit_next()
 
     return {

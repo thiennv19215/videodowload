@@ -15,7 +15,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, build_opener
 
-from core.security import PublicNetworkRedirectHandler, validate_public_http_url
+from core.security import (
+    PinnedHTTPHandler,
+    PinnedHTTPSHandler,
+    PublicNetworkRedirectHandler,
+    validate_public_http_url,
+)
 
 logger = logging.getLogger(__name__)
 # ==============================================================================
@@ -273,7 +278,11 @@ def _download_merge_input(
 ) -> int:
     """Download one validated media track while enforcing the shared size cap."""
     media_url = validate_public_http_url(url, resolve_dns=True)
-    opener = build_opener(PublicNetworkRedirectHandler())
+    opener = build_opener(
+        PinnedHTTPHandler(),
+        PinnedHTTPSHandler(),
+        PublicNetworkRedirectHandler(),
+    )
     request = Request(media_url, headers=_allowed_upstream_headers(headers, None))
     try:
         response = opener.open(
@@ -404,7 +413,11 @@ def open_stream_proxy(
         if range_header:
             logger.debug("Ignoring Range header while generating merged Facebook media")
         return _open_merged_proxy(payload)
-    opener = opener_fn(PublicNetworkRedirectHandler())
+    opener = opener_fn(
+        PinnedHTTPHandler(),
+        PinnedHTTPSHandler(),
+        PublicNetworkRedirectHandler(),
+    )
     response: Any = None
     for attempt in range(2):
         media_url = validate_fn(payload["url"], resolve_dns=True)

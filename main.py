@@ -131,6 +131,7 @@ def _status_error_code(status_code: int) -> str:
 def _error_response(request: Request, status_code: int, detail: object) -> JSONResponse:
     if isinstance(detail, dict):
         payload = dict(detail)
+        payload.pop("detail", None)
         payload.setdefault("code", _status_error_code(status_code))
         payload.setdefault("message", "Yêu cầu không thể được xử lý")
     else:
@@ -144,6 +145,17 @@ def _error_response(request: Request, status_code: int, detail: object) -> JSONR
         status_code=status_code,
         content={"detail": payload},
         headers={"X-Request-ID": request_id},
+    )
+
+
+def _log_extract_error(request: Request, exc: ExtractError) -> None:
+    safe_access_logger.warning(
+        "extract failed request_id=%s code=%s error_type=%s detail=%s",
+        _request_id(request),
+        exc.code,
+        type(exc).__name__,
+        exc.detail,
+        exc_info=exc,
     )
 
 
@@ -233,7 +245,10 @@ async def limit_public_extract_requests(request: Request, call_next):
             return _error_response(
                 request,
                 503,
-                {"code": "rate_limit_unavailable", "message": str(exc)},
+                {
+                    "code": "rate_limit_unavailable",
+                    "message": "Bộ giới hạn lưu lượng tạm thời không khả dụng",
+                },
             )
         if not allowed:
             response = _error_response(
@@ -338,12 +353,12 @@ def extract_download_options(req: ExtractRequest, request: Request):
     try:
         return extract_video(req.url, _public_base_url(request))
     except ExtractError as exc:
+        _log_extract_error(request, exc)
         raise HTTPException(
             status_code=exc.status_code,
             detail={
                 "code": exc.code,
                 "message": exc.message,
-                "detail": exc.detail,
             },
         ) from exc
 
@@ -387,12 +402,12 @@ def extract_by_platform(
     try:
         return extract_video(req.url, _public_base_url(request))
     except ExtractError as exc:
+        _log_extract_error(request, exc)
         raise HTTPException(
             status_code=exc.status_code,
             detail={
                 "code": exc.code,
                 "message": exc.message,
-                "detail": exc.detail,
             },
         ) from exc
 
@@ -437,7 +452,10 @@ def extract_batch_videos(req: BatchDownloadRequest, request: Request):
             cost=unique_url_count,
         )
     except RateLimitUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=503,
+            detail="Bộ giới hạn lưu lượng tạm thời không khả dụng",
+        ) from exc
     if not allowed:
         raise HTTPException(
             status_code=429,
@@ -451,12 +469,12 @@ def extract_batch_videos(req: BatchDownloadRequest, request: Request):
             base_url=_public_base_url(request),
         )
     except ExtractError as exc:
+        _log_extract_error(request, exc)
         raise HTTPException(
             status_code=exc.status_code,
             detail={
                 "code": exc.code,
                 "message": exc.message,
-                "detail": exc.detail,
             },
         ) from exc
 
@@ -473,7 +491,12 @@ def stream_resolved_format(
     direct: int = 0,
 ):
     delivery_mode = os.getenv("STREAM_DELIVERY_MODE", "proxy").lower().strip()
-    if direct == 1 or delivery_mode in {"auto_redirect", "redirect"}:
+    allow_direct_redirects = os.getenv("ALLOW_DIRECT_CDN_REDIRECTS", "false").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    if allow_direct_redirects and (direct == 1 or delivery_mode in {"auto_redirect", "redirect"}):
         redirect_url = resolve_direct_redirect(t)
         if redirect_url:
             return RedirectResponse(url=redirect_url, status_code=307)
@@ -508,16 +531,16 @@ def stream_resolved_format(
 
 
 @app.post("/api/channel", tags=["Channel"], summary="Lấy danh sách video từ Profile/Channel")
-def list_public_channel_items(req: PublicChannelRequest):
+def list_public_channel_items(req: PublicChannelRequest, request: Request):
     try:
         return extract_channel(req.url, req.limit)
     except ExtractError as exc:
+        _log_extract_error(request, exc)
         raise HTTPException(
             status_code=exc.status_code,
             detail={
                 "code": exc.code,
                 "message": exc.message,
-                "detail": exc.detail,
             },
         ) from exc
 
@@ -528,16 +551,16 @@ def list_public_channel_items(req: PublicChannelRequest):
     summary="Alias lấy danh sách video từ Profile/Channel",
     dependencies=[Depends(require_api_key)],
 )
-def list_channel_items(req: ChannelRequest):
+def list_channel_items(req: ChannelRequest, request: Request):
     try:
         return extract_channel(req.url, req.limit)
     except ExtractError as exc:
+        _log_extract_error(request, exc)
         raise HTTPException(
             status_code=exc.status_code,
             detail={
                 "code": exc.code,
                 "message": exc.message,
-                "detail": exc.detail,
             },
         ) from exc
 

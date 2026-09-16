@@ -180,7 +180,7 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         detail = response.json()["detail"]
         self.assertEqual(detail["code"], "rate_limit_unavailable")
-        self.assertEqual(detail["message"], "rate limiter unavailable")
+        self.assertEqual(detail["message"], "Bộ giới hạn lưu lượng tạm thời không khả dụng")
         self.assertEqual(response.headers["X-Request-ID"], detail["request_id"])
 
     def test_unexpected_errors_use_safe_structured_client_contract(self):
@@ -196,6 +196,23 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(detail["code"], "internal_error")
         self.assertNotIn("secret provider detail", detail["message"])
         self.assertEqual(response.headers["X-Request-ID"], detail["request_id"])
+
+    def test_extract_error_hides_internal_detail_from_public_contract(self):
+        error = main.ExtractError(
+            "Không thể bóc dữ liệu từ URL này",
+            code="extract_failed",
+            detail="upstream secret URL and provider traceback",
+        )
+        with patch("main.extract_video", side_effect=error):
+            response = self.client.post(
+                "/api/extract",
+                json={"url": "https://www.tiktok.com/@creator/video/123"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        detail = response.json()["detail"]
+        self.assertNotIn("detail", detail)
+        self.assertNotIn("upstream secret URL", str(detail))
 
     def test_batch_extract(self):
         batch_fake = {
@@ -274,6 +291,15 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("ReadWritePaths=/var/lib/video-downloader", unit)
         self.assertNotIn("User=root", unit)
 
+    def test_docker_runtime_keeps_in_memory_state_on_one_worker_and_proxy(self):
+        root = Path(__file__).parents[1]
+        dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+        compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn('"--workers", "1"', dockerfile)
+        self.assertIn('STREAM_DELIVERY_MODE: "proxy"', compose)
+        self.assertIn('ALLOW_DIRECT_CDN_REDIRECTS: "false"', compose)
+        self.assertNotIn('STREAM_DELIVERY_MODE: "auto_redirect"', compose)
+
     def test_one_click_deploy_blocks_root_and_hardens_local_state(self):
         script = (Path(__file__).parents[1] / "deploy.sh").read_text(encoding="utf-8")
         self.assertIn('if [ "$(id -u)" -eq 0 ]', script)
@@ -281,6 +307,14 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn("chmod 700 state", script)
         self.assertIn("NoNewPrivileges=true", script)
         self.assertIn("--workers 1 --no-access-log", script)
+
+    def test_deploy_requires_known_host_verification(self):
+        script = (Path(__file__).parents[1] / "deploy_to_vps.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("StrictHostKeyChecking=yes", script)
+        self.assertIn("DEPLOY_KNOWN_HOSTS", script)
+        self.assertNotIn("StrictHostKeyChecking=no", script)
 
     def test_backend_route_rejects_missing_api_key(self):
         response = self.client.post(

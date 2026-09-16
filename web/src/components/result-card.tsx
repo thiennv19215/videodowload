@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import {
   Download,
   Play,
@@ -75,7 +76,7 @@ function getDownloadErrorMessage(status: number): string {
 }
 
 function getFormatDownloadKey(format: MediaFormat): string {
-  return format.format_id || format.download_url || format.direct_url || format.ext;
+  return format.format_id || format.download_url || format.ext;
 }
 
 function getDownloadFilename(format: MediaFormat, response: Response): string {
@@ -142,12 +143,7 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
       return;
     }
     const downloadUrl = format.download_url?.trim();
-    const directUrl = format.direct_url?.trim();
-    const targetUrl = downloadUrl && downloadUrl !== "#"
-      ? downloadUrl
-      : directUrl && directUrl !== "#"
-      ? directUrl
-      : "";
+    const targetUrl = downloadUrl && downloadUrl !== "#" ? downloadUrl : "";
 
     if (!targetUrl) {
       toast.error(`Liên kết tải ${format.label || format.ext.toUpperCase()} không khả dụng`);
@@ -155,7 +151,6 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
     }
 
     const toastId = `download-${key}`;
-    const isDirectFallback = !downloadUrl && Boolean(directUrl);
     let objectUrl: string | null = null;
     setDownloadingId(key);
 
@@ -183,7 +178,6 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
 
       toast.success(`Đã bắt đầu tải ${format.label || format.ext}.`, {
         id: toastId,
-        description: isDirectFallback ? "Đã sử dụng liên kết CDN dự phòng." : undefined,
       });
     } catch (error: unknown) {
       const isHttpError = error instanceof DownloadHttpError;
@@ -281,9 +275,11 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
             ) : (
               <div className="relative rounded-xl overflow-hidden group bg-neutral-100 border border-neutral-200/70 aspect-[16/10]">
                 {result.thumbnail ? (
-                  <img
+                  <Image
                     src={result.thumbnail}
                     alt={result.title}
+                    fill
+                    sizes="(max-width: 1024px) 100vw, 45vw"
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
                 ) : (
@@ -458,12 +454,6 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
                           <span className="text-[13px] sm:text-[14px] font-semibold text-neutral-900 truncate">
                             {format.label || (isAudio ? "Audio Track" : `${format.height || 1080}p Video`)}
                           </span>
-                          {format.direct_url && (!format.download_url || format.download_url === "#") ? (
-                            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              Siêu Tốc CDN
-                            </span>
-                          ) : null}
                           <span className="bg-neutral-200 text-neutral-800 text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase shrink-0">
                             {isAudio ? "Âm Thanh" : is4K ? "4K UHD" : format.has_audio ? "Hình & Tiếng" : "Chỉ Video"}
                           </span>

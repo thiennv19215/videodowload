@@ -184,7 +184,6 @@ class MediaFormatResponse(BaseModel):
     height: int | None = None
     has_video: bool
     has_audio: bool
-    direct_url: str | None = None
 
 
 class ExtractResponse(BaseModel):
@@ -224,6 +223,7 @@ class BatchExtractItem(DownloadResponse):
 
 class BatchFailure(BaseModel):
     url: str
+    code: str = "extract_failed"
     error: str
 
 

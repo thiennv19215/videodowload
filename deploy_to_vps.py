@@ -31,14 +31,29 @@ def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(command, check=True, **kwargs)
 
 
+def host_key_args() -> list[str]:
+    configured = os.getenv("DEPLOY_KNOWN_HOSTS", "").strip()
+    known_hosts = Path(configured).expanduser() if configured else Path.home() / ".ssh" / "known_hosts"
+    if not known_hosts.is_file():
+        raise RuntimeError(
+            f"SSH known_hosts không tồn tại: {known_hosts}. "
+            "Hãy cấu hình DEPLOY_KNOWN_HOSTS với host key đã xác minh."
+        )
+    return [
+        "-o",
+        "UserKnownHostsFile=" + str(known_hosts),
+        "-o",
+        "StrictHostKeyChecking=yes",
+    ]
+
+
 def ssh_args(private_key: Path, public_ip: str) -> list[str]:
     return [
         "ssh",
         "-n",
         "-i",
         str(private_key),
-        "-o",
-        "StrictHostKeyChecking=no",
+        *host_key_args(),
         "-o",
         "BatchMode=yes",
         "-o",
@@ -52,8 +67,7 @@ def scp_args(private_key: Path) -> list[str]:
         "scp",
         "-i",
         str(private_key),
-        "-o",
-        "StrictHostKeyChecking=no",
+        *host_key_args(),
         "-o",
         "BatchMode=yes",
         "-o",
