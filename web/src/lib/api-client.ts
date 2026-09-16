@@ -1,4 +1,4 @@
-import { VideoExtractResult, VideoPlatform } from "@/types/video";
+import { MediaFormat, VideoExtractResult, VideoPlatform } from "@/types/video";
 
 export interface ApiValidationField {
   field: string;
@@ -34,6 +34,31 @@ export class ApiError extends Error {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function isMediaFormat(value: unknown): value is MediaFormat {
+  return isRecord(value)
+    && typeof value.label === "string"
+    && typeof value.type === "string"
+    && typeof value.ext === "string"
+    && typeof value.download_url === "string"
+    && typeof value.stream_url === "string"
+    && typeof value.has_video === "boolean"
+    && typeof value.has_audio === "boolean";
+}
+
+function isVideoExtractResult(value: unknown): value is VideoExtractResult {
+  return isRecord(value)
+    && typeof value.video_id === "string"
+    && typeof value.webpage_url === "string"
+    && typeof value.title === "string"
+    && typeof value.platform === "string"
+    && typeof value.provider === "string"
+    && typeof value.author === "string"
+    && typeof value.download_url === "string"
+    && typeof value.stream_url === "string"
+    && Array.isArray(value.formats)
+    && value.formats.every(isMediaFormat);
 }
 
 function getDetail(payload: unknown): unknown {
@@ -195,6 +220,8 @@ export function formatBytes(bytes?: number | null): string {
 export async function extractVideo(url: string): Promise<VideoExtractResult> {
   const backendBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/$/, "");
   const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 90000) : undefined;
 
   let response: Response;
   try {
@@ -202,9 +229,18 @@ export async function extractVideo(url: string): Promise<VideoExtractResult> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
+      signal: controller?.signal,
     });
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new ApiError("Máy chủ phản hồi quá lâu. Vui lòng thử lại sau.", {
+        status: 408,
+        code: "request_timeout",
+      });
+    }
     throw new ApiError(fallbackMessage(undefined, "network_error"), { code: "network_error" });
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 
   const payload = await readPayload(response);
@@ -212,7 +248,7 @@ export async function extractVideo(url: string): Promise<VideoExtractResult> {
     throw createApiError(response, payload);
   }
 
-  if (!isRecord(payload)) {
+  if (!isVideoExtractResult(payload)) {
     throw new ApiError("Máy chủ trả về dữ liệu không hợp lệ. Vui lòng thử lại sau.", {
       status: response.status,
       code: "invalid_response",

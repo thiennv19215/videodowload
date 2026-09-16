@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import {
   Download,
   Play,
@@ -10,6 +11,7 @@ import {
   X,
   Music,
   CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +24,84 @@ interface ResultCardProps {
   result: VideoExtractResult;
   activeFilter?: FormatFilterType;
   onFilterChange?: (filter: FormatFilterType) => void;
+}
+
+class DownloadHttpError extends Error {
+  readonly status: number;
+  readonly requestId?: string;
+
+  constructor(status: number, requestId?: string) {
+    super(`Download failed with HTTP ${status}`);
+    this.name = "DownloadHttpError";
+    this.status = status;
+    this.requestId = requestId;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function getRequestIdFromPayload(payload: unknown): string | undefined {
+  if (!isRecord(payload)) return undefined;
+  if (typeof payload.request_id === "string" && payload.request_id.trim()) {
+    return payload.request_id.trim();
+  }
+  return isRecord(payload.detail) ? getRequestIdFromPayload(payload.detail) : undefined;
+}
+
+async function readDownloadErrorPayload(response: Response): Promise<unknown> {
+  try {
+    const text = await response.text();
+    return text ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getDownloadErrorMessage(status: number): string {
+  switch (status) {
+    case 404:
+      return "Liên kết tải đã hết hạn hoặc không còn tồn tại. Vui lòng phân tích lại video.";
+    case 413:
+      return "File quá lớn để tải qua dịch vụ. Vui lòng chọn định dạng nhỏ hơn.";
+    case 429:
+      return "Bạn đang tải quá nhanh. Vui lòng chờ một chút rồi thử lại.";
+    case 502:
+    case 503:
+      return "Máy chủ nguồn video đang tạm thời không phản hồi. Vui lòng thử lại sau.";
+    default:
+      return `Không thể tải file (mã lỗi ${status}). Vui lòng thử lại sau.`;
+  }
+}
+
+function getFormatDownloadKey(format: MediaFormat): string {
+  return format.format_id || format.download_url || format.ext;
+}
+
+function getDownloadFilename(format: MediaFormat, response: Response): string {
+  const contentDisposition = response.headers.get("Content-Disposition") || "";
+  const filenameMatch = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(contentDisposition);
+  let filename = filenameMatch?.[1] || filenameMatch?.[2];
+
+  if (filenameMatch?.[1]) {
+    try {
+      filename = decodeURIComponent(filenameMatch[1]);
+    } catch {
+      filename = filenameMatch[1];
+    }
+  }
+
+  const fallbackName = (format.label || "video")
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-")
+    .replace(/\s+/g, " ") || "video";
+  const extension = (format.ext || "mp4").replace(/^\./, "");
+  const safeResponseFilename = filename
+    ?.trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-")
+    .replace(/\s+/g, " ");
+  return safeResponseFilename || `${fallbackName}.${extension}`;
 }
 
 export function ResultCard({ result, activeFilter = "all", onFilterChange }: ResultCardProps) {
@@ -56,37 +136,66 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
     return true;
   });
 
-  const handleDownload = (format: MediaFormat) => {
-    const key = format.format_id || format.download_url;
+  const handleDownload = async (format: MediaFormat) => {
+    const key = getFormatDownloadKey(format);
     if (downloadingId === key) {
       toast.info("Đang xử lý tải định dạng này, vui lòng chờ trong giây lát...");
       return;
     }
-    const targetUrl = (format.direct_url && format.direct_url.trim() !== "")
-      ? format.direct_url
-      : format.download_url;
+    const downloadUrl = format.download_url?.trim();
+    const targetUrl = downloadUrl && downloadUrl !== "#" ? downloadUrl : "";
 
-    if (targetUrl && targetUrl !== "#") {
-      setDownloadingId(key);
-      const isDirect = Boolean(format.direct_url && format.direct_url.trim() !== "");
-      toast.info(
-        isDirect
-          ? `Đang kết nối tải trực tiếp CDN siêu tốc cho ${format.label || format.ext}`
-          : `Đang mở tải ${format.label || format.ext}`
-      );
-      const a = document.createElement("a");
-      a.href = targetUrl;
-      a.download = "";
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => {
-        setDownloadingId(null);
-      }, 2000);
-    } else {
+    if (!targetUrl) {
       toast.error(`Liên kết tải ${format.label || format.ext.toUpperCase()} không khả dụng`);
+      return;
+    }
+
+    const toastId = `download-${key}`;
+    let objectUrl: string | null = null;
+    setDownloadingId(key);
+
+    try {
+      toast.loading(`Đang chuẩn bị tải ${format.label || format.ext}...`, { id: toastId });
+      const response = await fetch(targetUrl);
+      if (!response.ok) {
+        const payload = await readDownloadErrorPayload(response);
+        const requestId = response.headers.get("X-Request-ID") || getRequestIdFromPayload(payload);
+        throw new DownloadHttpError(response.status, requestId || undefined);
+      }
+
+      const blob = await response.blob();
+      if (!blob.size) {
+        throw new Error("empty_download");
+      }
+
+      objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = getDownloadFilename(format, response);
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+
+      toast.success(`Đã bắt đầu tải ${format.label || format.ext}.`, {
+        id: toastId,
+      });
+    } catch (error: unknown) {
+      const isHttpError = error instanceof DownloadHttpError;
+      const message = isHttpError
+        ? getDownloadErrorMessage(error.status)
+        : error instanceof Error && error.message === "empty_download"
+        ? "Máy chủ trả về file rỗng. Vui lòng thử lại sau."
+        : "Không thể kết nối đến máy chủ tải xuống. Vui lòng kiểm tra mạng và thử lại.";
+      const requestId = isHttpError ? error.requestId : undefined;
+      toast.error(message, {
+        id: toastId,
+        description: requestId ? `Mã yêu cầu: ${requestId}` : undefined,
+      });
+    } finally {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+      setDownloadingId(null);
     }
   };
 
@@ -166,9 +275,11 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
             ) : (
               <div className="relative rounded-xl overflow-hidden group bg-neutral-100 border border-neutral-200/70 aspect-[16/10]">
                 {result.thumbnail ? (
-                  <img
+                  <Image
                     src={result.thumbnail}
                     alt={result.title}
+                    fill
+                    sizes="(max-width: 1024px) 100vw, 45vw"
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
                 ) : (
@@ -320,6 +431,8 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
                 const isPrimary = index === 0;
                 const is4K = (format.height && format.height >= 2160) || (format.label || "").includes("4K");
                 const isAudio = format.type === "audio" || (!format.has_video && format.has_audio);
+                const formatKey = getFormatDownloadKey(format);
+                const isDownloading = downloadingId === formatKey;
 
                 return (
                   <div
@@ -341,12 +454,6 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
                           <span className="text-[13px] sm:text-[14px] font-semibold text-neutral-900 truncate">
                             {format.label || (isAudio ? "Audio Track" : `${format.height || 1080}p Video`)}
                           </span>
-                          {format.direct_url ? (
-                            <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              Siêu Tốc CDN
-                            </span>
-                          ) : null}
                           <span className="bg-neutral-200 text-neutral-800 text-[9px] sm:text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase shrink-0">
                             {isAudio ? "Âm Thanh" : is4K ? "4K UHD" : format.has_audio ? "Hình & Tiếng" : "Chỉ Video"}
                           </span>
@@ -358,7 +465,8 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
                     </div>
 
                     <Button
-                      onClick={() => handleDownload(format)}
+                      onClick={() => void handleDownload(format)}
+                      disabled={isDownloading}
                       variant={isPrimary ? "default" : "outline"}
                       className={`w-full sm:w-auto gap-1.5 px-4 py-2 rounded-full text-[12px] font-medium shrink-0 h-9 cursor-pointer transition-all ${
                         isPrimary
@@ -366,8 +474,12 @@ export function ResultCard({ result, activeFilter = "all", onFilterChange }: Res
                           : "bg-white hover:bg-neutral-100 text-neutral-800"
                       }`}
                     >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{isAudio ? "Tải Âm Thanh" : is4K ? "Tải Bản 4K" : "Tải Video"}</span>
+                      {isDownloading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isDownloading ? "Đang tải..." : isAudio ? "Tải Âm Thanh" : is4K ? "Tải Bản 4K" : "Tải Video"}</span>
                     </Button>
                   </div>
                 );

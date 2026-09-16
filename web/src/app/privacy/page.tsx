@@ -2,7 +2,7 @@ import React from "react";
 import Link from "next/link";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
-import { ArrowLeft, ShieldCheck, Lock } from "lucide-react";
+import { ArrowLeft, Lock } from "lucide-react";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {

@@ -11,6 +11,8 @@ from urllib.request import Request, build_opener
 from core.providers.base import BaseProvider, ProviderError
 from core.security import (
     TIKTOK_HOSTS,
+    PinnedHTTPHandler,
+    PinnedHTTPSHandler,
     PublicNetworkRedirectHandler,
     url_matches_hosts,
     validate_public_http_url,
@@ -50,7 +52,11 @@ class TikTokProvider(BaseProvider):
             },
         )
         try:
-            opener = build_opener(PublicNetworkRedirectHandler())
+            opener = build_opener(
+                PinnedHTTPHandler(),
+                PinnedHTTPSHandler(),
+                PublicNetworkRedirectHandler(),
+            )
             with opener.open(request, timeout=5) as response:
                 resolved = validate_public_http_url(response.geturl(), resolve_dns=False)
             if url_matches_hosts(resolved, TIKTOK_HOSTS):
@@ -89,7 +95,11 @@ class TikTokProvider(BaseProvider):
         last_error: Exception | None = None
         for attempt in range(len(retry_delays) + 1):
             try:
-                opener = build_opener(PublicNetworkRedirectHandler())
+                opener = build_opener(
+                    PinnedHTTPHandler(),
+                    PinnedHTTPSHandler(),
+                    PublicNetworkRedirectHandler(),
+                )
                 with opener.open(
                     request,
                     timeout=max(3, int(os.getenv("TIKTOK_PROVIDER_TIMEOUT_SECONDS", "10"))),

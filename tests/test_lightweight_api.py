@@ -124,6 +124,11 @@ class LightweightApiTests(unittest.TestCase):
             "new",
         )
 
+    def test_extract_coordinator_snapshot_matches_configured_limit(self):
+        with patch.dict(os.environ, {"MAX_CONCURRENT_EXTRACTS": "7"}):
+            coordinator = ExtractCoordinator()
+            self.assertEqual(coordinator.snapshot()["max_concurrent"], 7)
+
     def test_public_compatibility_routes_are_registered(self):
         paths = main.app.openapi()["paths"]
         self.assertIn("post", paths["/api/extract"])
@@ -153,6 +158,21 @@ class LightweightApiTests(unittest.TestCase):
         self.assertEqual(result["total_downloaded"], 6)
         self.assertLessEqual(peak, 2)
 
+    def test_batch_failure_does_not_expose_provider_exception(self):
+        with patch(
+            "core.lightweight_api.extract_video",
+            side_effect=RuntimeError("secret upstream URL and traceback"),
+        ):
+            result = extract_batch(
+                ["https://example.com/video"],
+                1,
+                "https://api.example",
+            )
+
+        self.assertEqual(result["total_failed"], 1)
+        self.assertEqual(result["failed"][0]["code"], "extract_failed")
+        self.assertNotIn("secret upstream URL", result["failed"][0]["error"])
+
     def test_extract_returns_clean_formats_and_resolvable_tokens(self):
         with patch("core.lightweight_api._extract_raw", return_value=VIDEO_INFO), patch(
             "core.lightweight_api.validate_public_http_url",
@@ -176,6 +196,7 @@ class LightweightApiTests(unittest.TestCase):
         self.assertEqual(len(result["formats"]), 2)
         self.assertTrue(result["formats"][0]["has_audio"])
         self.assertNotIn("url", result["formats"][0])
+        self.assertNotIn("direct_url", result["formats"][0])
         self.assertEqual(
             result["formats"][0]["download_url"],
             result["formats"][0]["stream_url"],
@@ -471,12 +492,38 @@ class LightweightApiTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         client = TestClient(main.app)
 
-        with patch("main.resolve_direct_redirect", return_value="https://v16-webapp-prime.tiktok.com/video.mp4"):
+        with patch("main.resolve_direct_redirect") as redirect, patch(
+            "main.open_stream_proxy",
+            side_effect=ValueError("proxy fallback"),
+        ), patch.dict(
+            os.environ,
+            {
+                "STREAM_DELIVERY_MODE": "auto_redirect",
+                "ALLOW_DIRECT_CDN_REDIRECTS": "false",
+            },
+        ):
+            blocked = client.get(
+                f"/api/v1/stream?t={direct_token}&direct=1",
+                follow_redirects=False,
+            )
+            self.assertEqual(blocked.status_code, 400)
+            redirect.assert_not_called()
+
+        with patch(
+            "main.resolve_direct_redirect",
+            return_value="https://v16-webapp-prime.tiktok.com/video.mp4",
+        ), patch.dict(os.environ, {"ALLOW_DIRECT_CDN_REDIRECTS": "true"}):
             res = client.get(f"/api/v1/stream?t={direct_token}&direct=1", follow_redirects=False)
             self.assertEqual(res.status_code, 307)
             self.assertEqual(res.headers["location"], "https://v16-webapp-prime.tiktok.com/video.mp4")
 
-            with patch.dict(os.environ, {"STREAM_DELIVERY_MODE": "auto_redirect"}):
+            with patch.dict(
+                os.environ,
+                {
+                    "STREAM_DELIVERY_MODE": "auto_redirect",
+                    "ALLOW_DIRECT_CDN_REDIRECTS": "true",
+                },
+            ):
                 res2 = client.get(f"/api/v1/stream?t={direct_token}", follow_redirects=False)
                 self.assertEqual(res2.status_code, 307)
                 self.assertEqual(res2.headers["location"], "https://v16-webapp-prime.tiktok.com/video.mp4")

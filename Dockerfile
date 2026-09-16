@@ -52,5 +52,5 @@ EXPOSE 8001
 
 USER appuser
 
-# Chạy ứng dụng FastAPI thông qua Uvicorn với 2 workers cho multi-core CPU
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "2", "--no-access-log"]
+# Chạy một worker để token stream, cache và rate limit dùng chung vùng nhớ.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--no-access-log"]

@@ -1,10 +1,11 @@
+import http.client
 import ipaddress
 import os
 import re
 import socket
 from collections.abc import Iterable
 from urllib.parse import urlparse
-from urllib.request import HTTPRedirectHandler
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler
 
 TIKTOK_HOSTS = (
     "tiktok.com",
@@ -26,6 +27,74 @@ FACEBOOK_HOSTS = (
 )
 VIDEO_HOSTS = TIKTOK_HOSTS + DOUYIN_HOSTS + FACEBOOK_HOSTS + YOUTUBE_HOSTS
 BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain"}
+
+
+def _resolve_public_addresses(hostname: str, port: int) -> tuple[str, ...]:
+    try:
+        records = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("Không phân giải được hostname media") from exc
+
+    addresses: list[str] = []
+    for record in records:
+        address = str(record[4][0])
+        try:
+            parsed = ipaddress.ip_address(address)
+        except ValueError as exc:
+            raise ValueError("Hostname media trả về địa chỉ IP không hợp lệ") from exc
+        if not parsed.is_global:
+            raise ValueError("Hostname media trỏ tới địa chỉ mạng nội bộ (SSRF)")
+        if address not in addresses:
+            addresses.append(address)
+    if not addresses:
+        raise ValueError("Hostname media không có địa chỉ IP")
+    return tuple(addresses)
+
+
+class _PinnedConnectionMixin:
+    """Connect to the public IPs checked before opening the original hostname."""
+
+    def __init__(self, host, *args, **kwargs):
+        super().__init__(host, *args, **kwargs)
+        self._pinned_addresses = _resolve_public_addresses(self.host, self.port)
+
+    def _create_connection(self, address, timeout=None, source_address=None, **_kwargs):
+        last_error: OSError | None = None
+        for pinned_address in self._pinned_addresses:
+            try:
+                return socket.create_connection(
+                    (pinned_address, self.port),
+                    timeout,
+                    source_address,
+                )
+            except OSError as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise OSError("Không thể kết nối tới hostname media")
+
+
+class PinnedHTTPConnection(_PinnedConnectionMixin, http.client.HTTPConnection):
+    pass
+
+
+class PinnedHTTPSConnection(_PinnedConnectionMixin, http.client.HTTPSConnection):
+    pass
+
+
+class PinnedHTTPHandler(HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(PinnedHTTPConnection, req)
+
+
+class PinnedHTTPSHandler(HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(
+            PinnedHTTPSConnection,
+            req,
+            context=self._context,
+            check_hostname=self._check_hostname,
+        )
 
 
 def resolve_client_ip(
@@ -110,14 +179,7 @@ def validate_public_video_url(
     if allowed_hosts and not _host_matches(parsed.hostname, allowed_hosts):
         raise ValueError(f"Domain không thuộc danh sách cho phép: {parsed.hostname}")
     if resolve_dns:
-        try:
-            addresses = {item[4][0] for item in socket.getaddrinfo(parsed.hostname, parsed.port or 443)}
-        except OSError as exc:
-            raise ValueError("Không phân giải được hostname video") from exc
-        for address in addresses:
-            ip = ipaddress.ip_address(address)
-            if not ip.is_global:
-                raise ValueError("Hostname video trỏ tới địa chỉ mạng nội bộ (SSRF)")
+        _resolve_public_addresses(parsed.hostname, parsed.port or 443)
     return raw
 
 
@@ -146,6 +208,7 @@ def validate_public_http_url(value: str, *, resolve_dns: bool = True) -> str:
     except ValueError as exc:
         raise ValueError("URL media có port không hợp lệ") from exc
     if resolve_dns:
+        _resolve_public_addresses(parsed.hostname, port)
         try:
             addresses = {item[4][0] for item in socket.getaddrinfo(parsed.hostname, port)}
         except OSError as exc:
