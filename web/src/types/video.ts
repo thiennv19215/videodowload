@@ -67,4 +67,10 @@ export interface ExtractErrorDetail {
   code?: string;
   message?: string;
   detail?: string;
+  request_id?: string;
+  fields?: Array<{
+    field: string;
+    message: string;
+    type?: string;
+  }>;
 }

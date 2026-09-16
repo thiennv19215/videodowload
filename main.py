@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -100,6 +101,96 @@ app.add_middleware(
 )
 
 
+def _request_id(request: Request) -> str:
+    request_id = getattr(request.state, "request_id", "")
+    if not request_id:
+        request_id = f"req_{secrets.token_urlsafe(12)}"
+        request.state.request_id = request_id
+    return request_id
+
+
+def _status_error_code(status_code: int) -> str:
+    return {
+        400: "bad_request",
+        401: "unauthorized",
+        403: "forbidden",
+        404: "not_found",
+        408: "request_timeout",
+        409: "conflict",
+        413: "payload_too_large",
+        416: "range_not_satisfiable",
+        422: "validation_error",
+        429: "rate_limited",
+        500: "internal_error",
+        502: "upstream_error",
+        503: "service_unavailable",
+        504: "upstream_timeout",
+    }.get(status_code, "request_failed")
+
+
+def _error_response(request: Request, status_code: int, detail: object) -> JSONResponse:
+    if isinstance(detail, dict):
+        payload = dict(detail)
+        payload.setdefault("code", _status_error_code(status_code))
+        payload.setdefault("message", "Yêu cầu không thể được xử lý")
+    else:
+        payload = {
+            "code": _status_error_code(status_code),
+            "message": str(detail or "Yêu cầu không thể được xử lý"),
+        }
+    request_id = _request_id(request)
+    payload.setdefault("request_id", request_id)
+    return JSONResponse(
+        status_code=status_code,
+        content={"detail": payload},
+        headers={"X-Request-ID": request_id},
+    )
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    response = _error_response(request, exc.status_code, exc.detail)
+    if exc.headers:
+        response.headers.update(exc.headers)
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    fields = [
+        {
+            "field": ".".join(
+                str(part) for part in error.get("loc", []) if part != "body"
+            ) or "request",
+            "message": error.get("msg", "Giá trị không hợp lệ"),
+            "type": error.get("type", "value_error"),
+        }
+        for error in exc.errors()
+    ]
+    return _error_response(
+        request,
+        422,
+        {
+            "code": "validation_error",
+            "message": "Dữ liệu gửi lên chưa hợp lệ",
+            "fields": fields,
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_exception_handler(request: Request, exc: Exception):
+    safe_access_logger.exception("Unhandled API error request_id=%s", _request_id(request), exc_info=exc)
+    return _error_response(
+        request,
+        500,
+        {
+            "code": "internal_error",
+            "message": "Máy chủ gặp lỗi ngoài dự kiến. Vui lòng thử lại sau",
+        },
+    )
+
+
 @app.middleware("http")
 async def safe_access_log(request: Request, call_next):
     started = time.monotonic()
@@ -139,13 +230,22 @@ async def limit_public_extract_requests(request: Request, call_next):
         try:
             allowed, remaining, retry_after = limiter.check(client_host)
         except RateLimitUnavailableError as exc:
-            return JSONResponse(status_code=503, content={"detail": str(exc)})
-        if not allowed:
-            return JSONResponse(
-                status_code=429,
-                content={"detail": "Bạn gửi quá nhiều yêu cầu, vui lòng thử lại sau"},
-                headers={"Retry-After": str(retry_after)},
+            return _error_response(
+                request,
+                503,
+                {"code": "rate_limit_unavailable", "message": str(exc)},
             )
+        if not allowed:
+            response = _error_response(
+                request,
+                429,
+                {
+                    "code": "rate_limited",
+                    "message": "Bạn gửi quá nhiều yêu cầu, vui lòng thử lại sau",
+                },
+            )
+            response.headers["Retry-After"] = str(retry_after)
+            return response
         response = await call_next(request)
         response.headers["X-RateLimit-Remaining"] = str(remaining)
         return response
@@ -351,7 +451,14 @@ def extract_batch_videos(req: BatchDownloadRequest, request: Request):
             base_url=_public_base_url(request),
         )
     except ExtractError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "code": exc.code,
+                "message": exc.message,
+                "detail": exc.detail,
+            },
+        ) from exc
 
 
 # ==============================================================================

@@ -285,7 +285,32 @@ def download_video(video_url: str, output_path: str) -> None:
                     destination.write(chunk)
 ```
 
-## 8. Mã lỗi thường gặp
+## 8. Contract lỗi thống nhất
+
+Các lỗi HTTP từ API đều trả cùng cấu trúc `detail`, để client có thể hiển thị thông báo
+thân thiện mà không phải đoán theo chuỗi lỗi kỹ thuật:
+
+```json
+{
+  "detail": {
+    "code": "validation_error",
+    "message": "Dữ liệu gửi lên chưa hợp lệ",
+    "fields": [
+      {"field": "url", "message": "Value error, URL phải là HTTP(S)"}
+    ],
+    "request_id": "req_abc123"
+  }
+}
+```
+
+- `code`: mã ổn định dành cho logic client.
+- `message`: thông báo an toàn để hiển thị cho người dùng.
+- `fields`: chỉ xuất hiện khi lỗi validation `422`; dùng để hiển thị lỗi theo trường.
+- `request_id`: mã truy vết, đồng thời được trả trong header `X-Request-ID`; gửi mã này
+  khi cần hỗ trợ chẩn đoán lỗi.
+- Lỗi giới hạn tần suất `429` vẫn trả header `Retry-After` (số giây cần chờ).
+
+## 9. Mã lỗi thường gặp
 
 | HTTP | Trường hợp |
 | :---: | :--- |
