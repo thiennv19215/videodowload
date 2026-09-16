@@ -127,6 +127,76 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual(detail["requested_platform"], "tiktok")
         self.assertEqual(detail["detected_platform"], "facebook")
 
+    def test_validation_errors_use_structured_client_contract(self):
+        response = self.client.post("/api/extract", json={"url": "not-a-url"})
+
+        self.assertEqual(response.status_code, 422)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["code"], "validation_error")
+        self.assertEqual(detail["message"], "Dữ liệu gửi lên chưa hợp lệ")
+        self.assertTrue(detail["fields"])
+        self.assertEqual(detail["fields"][0]["field"], "url")
+        self.assertTrue(detail["request_id"].startswith("req_"))
+        self.assertEqual(response.headers["X-Request-ID"], detail["request_id"])
+
+    def test_http_errors_use_structured_client_contract(self):
+        response = self.client.get("/v1/stream", params={"t": "missing-token"})
+
+        self.assertEqual(response.status_code, 404)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["code"], "not_found")
+        self.assertTrue(detail["message"])
+        self.assertEqual(response.headers["X-Request-ID"], detail["request_id"])
+
+    def test_public_rate_limit_429_uses_structured_client_contract(self):
+        with patch.object(
+            main.public_api_limiter,
+            "check",
+            return_value=(False, 0, 23),
+        ):
+            response = self.client.post(
+                "/api/extract",
+                json={"url": "https://www.tiktok.com/@creator/video/123"},
+            )
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers["Retry-After"], "23")
+        detail = response.json()["detail"]
+        self.assertEqual(detail["code"], "rate_limited")
+        self.assertTrue(detail["message"])
+        self.assertEqual(response.headers["X-Request-ID"], detail["request_id"])
+
+    def test_public_rate_limit_unavailable_503_uses_structured_client_contract(self):
+        with patch.object(
+            main.public_api_limiter,
+            "check",
+            side_effect=main.RateLimitUnavailableError("rate limiter unavailable"),
+        ):
+            response = self.client.post(
+                "/api/extract",
+                json={"url": "https://www.tiktok.com/@creator/video/123"},
+            )
+
+        self.assertEqual(response.status_code, 503)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["code"], "rate_limit_unavailable")
+        self.assertEqual(detail["message"], "rate limiter unavailable")
+        self.assertEqual(response.headers["X-Request-ID"], detail["request_id"])
+
+    def test_unexpected_errors_use_safe_structured_client_contract(self):
+        client = TestClient(main.app, raise_server_exceptions=False)
+        with patch("main.extract_video", side_effect=RuntimeError("secret provider detail")):
+            response = client.post(
+                "/api/extract",
+                json={"url": "https://www.tiktok.com/@creator/video/123"},
+            )
+
+        self.assertEqual(response.status_code, 500)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["code"], "internal_error")
+        self.assertNotIn("secret provider detail", detail["message"])
+        self.assertEqual(response.headers["X-Request-ID"], detail["request_id"])
+
     def test_batch_extract(self):
         batch_fake = {
             "success": True,

@@ -10,7 +10,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { detectPlatform } from "@/lib/api-client";
+import { detectPlatform, isValidHttpUrl } from "@/lib/api-client";
 import { toast } from "sonner";
 
 export type FormatFilterType = "all" | "video" | "audio";
@@ -29,6 +29,7 @@ export function HeroDownloader({
   onFilterChange,
 }: HeroDownloaderProps) {
   const [url, setUrl] = useState("");
+  const [inputError, setInputError] = useState("");
 
   const detected = detectPlatform(url);
 
@@ -38,10 +39,14 @@ export function HeroDownloader({
         const text = await navigator.clipboard.readText();
         if (text) {
           setUrl(text.trim());
+          setInputError("");
           toast.success("Đã dán liên kết từ bộ nhớ tạm");
           return;
         }
+        toast.info("Bộ nhớ tạm đang trống. Vui lòng dán link thủ công.");
+        return;
       }
+      toast.info("Vui lòng cấp quyền truy cập clipboard hoặc dán thủ công (Ctrl+V)");
     } catch {
       toast.info("Vui lòng cấp quyền truy cập clipboard hoặc dán thủ công (Ctrl+V)");
     }
@@ -52,10 +57,17 @@ export function HeroDownloader({
     if (isLoading) return;
     const cleanUrl = url.trim();
     if (!cleanUrl) {
+      setInputError("Vui lòng nhập đường link video cần tải.");
       toast.error("Vui lòng nhập đường link video cần tải");
       return;
     }
-    onExtract(cleanUrl);
+    if (!isValidHttpUrl(cleanUrl)) {
+      setInputError("Link phải bắt đầu bằng http:// hoặc https://. Vui lòng kiểm tra lại.");
+      toast.error("Đường link chưa đúng định dạng");
+      return;
+    }
+    setInputError("");
+    void onExtract(cleanUrl);
   };
 
   return (
@@ -83,12 +95,19 @@ export function HeroDownloader({
               </div>
 
               <input
-                type="url"
+                id="video-url"
+                type="text"
+                inputMode="url"
                 value={url}
-                onChange={(e) => setUrl(e.target.value)}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  if (inputError) setInputError("");
+                }}
                 placeholder="Dán link video TikTok, Facebook, YouTube..."
-                className="w-full bg-transparent font-mono text-[12px] sm:text-[13px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none py-2 px-1.5 truncate"
-                required
+                className={`w-full bg-transparent font-mono text-[12px] sm:text-[13px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none py-2 px-1.5 truncate ${inputError ? "text-red-900" : ""}`}
+                aria-label="Đường link video cần tải"
+                aria-invalid={Boolean(inputError)}
+                aria-describedby={inputError ? "video-url-error" : undefined}
               />
 
               <button
@@ -120,6 +139,12 @@ export function HeroDownloader({
               )}
             </Button>
           </div>
+
+          {inputError && (
+            <p id="video-url-error" role="alert" className="px-2 text-left text-xs font-medium text-red-600">
+              {inputError}
+            </p>
+          )}
 
           {/* Format Options Strip & Status */}
           <div className="flex flex-col sm:flex-row items-center justify-between px-2 pt-2 pb-0.5 gap-2 text-[12px] text-neutral-500">
@@ -168,7 +193,7 @@ export function HeroDownloader({
               </span>
               <span className="flex items-center gap-1.5 text-neutral-600 font-medium text-[11px]">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                Hệ thống trực tuyến
+                Sẵn sàng nhận link
               </span>
             </div>
           </div>

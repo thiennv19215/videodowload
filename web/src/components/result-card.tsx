@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   Download,
   Play,
@@ -20,18 +20,14 @@ import { FormatFilterType } from "@/components/hero-downloader";
 
 interface ResultCardProps {
   result: VideoExtractResult;
-  initialFilter?: FormatFilterType;
+  activeFilter?: FormatFilterType;
+  onFilterChange?: (filter: FormatFilterType) => void;
 }
 
-export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
+export function ResultCard({ result, activeFilter = "all", onFilterChange }: ResultCardProps) {
   const [playingPreview, setPlayingPreview] = useState(false);
-  const [activeTab, setActiveTab] = useState<FormatFilterType>(initialFilter);
+  const [previewError, setPreviewError] = useState("");
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-
-  // Sync with initialFilter if changed from parent
-  useEffect(() => {
-    setActiveTab(initialFilter);
-  }, [initialFilter]);
 
   const videoFormats = (result.formats || []).filter((f) => f.type === "video" || f.has_video);
   const audioFormats = (result.formats || []).filter((f) => f.type === "audio" || (!f.has_video && f.has_audio));
@@ -55,8 +51,8 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
   // Filtered formats based on active tab
   const displayedFormats = (result.formats || []).filter((f) => {
     const isAudio = f.type === "audio" || (!f.has_video && f.has_audio);
-    if (activeTab === "video") return !isAudio;
-    if (activeTab === "audio") return isAudio;
+    if (activeFilter === "video") return !isAudio;
+    if (activeFilter === "audio") return isAudio;
     return true;
   });
 
@@ -73,7 +69,7 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
     if (targetUrl && targetUrl !== "#") {
       setDownloadingId(key);
       const isDirect = Boolean(format.direct_url && format.direct_url.trim() !== "");
-      toast.success(
+      toast.info(
         isDirect
           ? `Đang kết nối tải trực tiếp CDN siêu tốc cho ${format.label || format.ext}`
           : `Đang mở tải ${format.label || format.ext}`
@@ -94,10 +90,16 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
     }
   };
 
-  const handleShare = () => {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      navigator.clipboard.writeText(result.webpage_url);
+  const handleShare = async () => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) {
+      toast.info("Trình duyệt không hỗ trợ sao chép tự động. Bạn hãy sao chép link thủ công.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(result.webpage_url);
       toast.success("Đã sao chép liên kết video!");
+    } catch {
+      toast.error("Không thể sao chép link. Vui lòng thử lại hoặc sao chép thủ công.");
     }
   };
 
@@ -141,17 +143,24 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                   autoPlay
                   playsInline
                   src={result.stream_url}
+                  onError={() => setPreviewError("Không thể phát xem trước video. Bạn vẫn có thể thử tải file bên phải.")}
                   className="w-full h-full object-contain"
                 >
                   Trình duyệt không hỗ trợ xem trước video.
                 </video>
+                {previewError && (
+                  <p role="alert" className="absolute inset-x-4 bottom-4 rounded-lg bg-red-950/85 px-3 py-2 text-center text-xs text-white">
+                    {previewError}
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={() => setPlayingPreview(false)}
                   className="absolute top-2 right-2 bg-black/80 hover:bg-black text-white rounded-full p-1.5 backdrop-blur-md transition-all shadow-md z-10 cursor-pointer"
                   title="Đóng phát thử"
+                  aria-label="Đóng phát thử"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             ) : (
@@ -170,15 +179,20 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
 
                 {/* Play Preview Overlay Button */}
                 {result.stream_url && (
-                  <div
-                    onClick={() => setPlayingPreview(true)}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewError("");
+                      setPlayingPreview(true);
+                    }}
                     className="absolute inset-0 bg-black/20 group-hover:bg-black/10 transition-colors flex items-center justify-center cursor-pointer"
                     title="Bấm để phát xem trước"
+                    aria-label="Phát xem trước video"
                   >
                     <div className="w-12 h-12 rounded-full bg-white/95 backdrop-blur-md flex items-center justify-center text-black shadow-lg transition-transform group-hover:scale-110">
-                      <Play className="w-5 h-5 fill-black translate-x-0.5" />
+                      <Play className="w-5 h-5 fill-black translate-x-0.5" aria-hidden="true" />
                     </div>
-                  </div>
+                  </button>
                 )}
 
                 <div className="absolute top-3 left-3 bg-black/75 backdrop-blur-md px-2.5 py-0.5 rounded-full text-[11px] font-medium text-white flex items-center gap-1 shadow-sm">
@@ -227,7 +241,7 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={handleShare}
+                  onClick={() => void handleShare()}
                   className="text-xs h-8 gap-1 rounded-lg"
                 >
                   <Share2 className="w-3.5 h-3.5" />
@@ -266,9 +280,9 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
               <div className="flex items-center gap-1 bg-neutral-100 p-0.5 rounded-lg text-[11px] font-medium overflow-x-auto no-scrollbar w-full sm:w-auto py-0.5">
                 <button
                   type="button"
-                  onClick={() => setActiveTab("all")}
+                  onClick={() => onFilterChange?.("all")}
                   className={`px-2.5 py-1 rounded-md transition-all cursor-pointer shrink-0 ${
-                    activeTab === "all"
+                    activeFilter === "all"
                       ? "bg-white text-neutral-900 shadow-sm"
                       : "text-neutral-600 hover:text-neutral-900"
                   }`}
@@ -277,9 +291,9 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("video")}
+                  onClick={() => onFilterChange?.("video")}
                   className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
-                    activeTab === "video"
+                    activeFilter === "video"
                       ? "bg-white text-neutral-900 shadow-sm"
                       : "text-neutral-600 hover:text-neutral-900"
                   }`}
@@ -288,9 +302,9 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("audio")}
+                  onClick={() => onFilterChange?.("audio")}
                   className={`px-2.5 py-1 rounded-md transition-all cursor-pointer flex items-center gap-1 shrink-0 ${
-                    activeTab === "audio"
+                    activeFilter === "audio"
                       ? "bg-white text-neutral-900 shadow-sm"
                       : "text-neutral-600 hover:text-neutral-900"
                   }`}
@@ -360,7 +374,7 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
               })
             ) : (
               <div className="p-8 text-center text-neutral-500 text-sm bg-neutral-50 rounded-xl border border-dashed border-neutral-200">
-                Không tìm thấy định dạng phù hợp với bộ lọc &quot;{activeTab}&quot;
+                Không tìm thấy định dạng phù hợp với bộ lọc &quot;{activeFilter}&quot;
               </div>
             )}
           </div>
@@ -369,4 +383,3 @@ export function ResultCard({ result, initialFilter = "all" }: ResultCardProps) {
     </section>
   );
 }
-
