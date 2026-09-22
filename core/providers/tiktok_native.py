@@ -459,7 +459,13 @@ class TikTokNativeProvider(BaseProvider):
             raise _TikTokMediaUnavailable("TikTok native API không có playAddr/downloadAddr")
         return item
 
-    def _browser_media_urls(self, canonical: str, identity: _TikTokIdentity) -> list[str]:
+    def _browser_media_urls(
+        self,
+        canonical: str,
+        identity: _TikTokIdentity,
+        *,
+        expected_size: int | None = None,
+    ) -> list[str]:
         """Use a real Chromium page as a TikTok-only media fallback.
 
         TikTok sometimes returns the post metadata from ``/api/item/detail/``
@@ -561,6 +567,19 @@ class TikTokNativeProvider(BaseProvider):
                             # being consumed, causing the real video to be discarded.
                             if 0 < content_length < _MIN_BROWSER_VIDEO_BYTES:
                                 return
+                            if (
+                                content_length > 0
+                                and expected_size
+                                and content_length < max(
+                                    _MIN_BROWSER_VIDEO_BYTES,
+                                    int(expected_size * 0.35),
+                                )
+                            ):
+                                # A signed preview/related clip can be a valid
+                                # MP4 but still be much smaller than the post's
+                                # media advertised by item/detail. Never expose
+                                # that clip as the requested post.
+                                return
                             host_priority = 2 if "v16-webapp-prime.tiktok.com" in response_url else 1
                             candidate_scores[response_url] = max(
                                 candidate_scores.get(response_url, (0, 0)),
@@ -582,20 +601,10 @@ class TikTokNativeProvider(BaseProvider):
                                 const media = Array.from(document.querySelectorAll('video, audio, source'))
                                     .flatMap((node) => [node.currentSrc, node.src]);
                                 return media;
-                            }"""
+                        }"""
                         )
                         if isinstance(dom_urls, list):
-                            for value in dom_urls:
-                                if not _browser_candidate(value):
-                                    continue
-                                candidates.append(value)
-                                # The embed/player DOM source is tied to the
-                                # requested post. Prefer it over background
-                                # feed/preload responses captured from the page.
-                                candidate_scores[value] = max(
-                                    candidate_scores.get(value, (0, 0)),
-                                    (3, 0),
-                                )
+                            candidates.extend(value for value in dom_urls if isinstance(value, str))
                     except Exception:  # noqa: BLE001 - DOM inspection is best effort.
                         pass
 
@@ -645,7 +654,17 @@ class TikTokNativeProvider(BaseProvider):
                     # without requiring media, then let Chromium observe the
                     # player request made by the same identity.
                     item = self._request_item(video_id, identity, require_media=False)
-                    browser_urls = self._browser_media_urls(canonical, identity)
+                    video_meta = item.get("video") if isinstance(item.get("video"), Mapping) else {}
+                    raw_size = video_meta.get("size")
+                    try:
+                        expected_size = int(raw_size) if raw_size else None
+                    except (TypeError, ValueError):
+                        expected_size = None
+                    browser_urls = self._browser_media_urls(
+                        canonical,
+                        identity,
+                        expected_size=expected_size,
+                    )
                     if browser_urls:
                         selected_identity = identity
                         break
