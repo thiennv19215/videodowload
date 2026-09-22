@@ -490,6 +490,9 @@ class TikTokNativeProvider(BaseProvider):
                             "--disable-dev-shm-usage",
                             "--disable-blink-features=AutomationControlled",
                             "--disable-background-networking",
+                            "--user-data-dir=/tmp/tiktok-browser-profile",
+                            "--no-first-run",
+                            "--no-default-browser-check",
                         ],
                     )
                     context = browser.new_context(
@@ -560,7 +563,11 @@ class TikTokNativeProvider(BaseProvider):
                     context.close()
                     browser.close()
             except Exception as exc:  # noqa: BLE001 - fallback must not break native extraction.
-                logger.warning("TikTok browser fallback failed: %s", type(exc).__name__)
+                logger.warning(
+                    "TikTok browser fallback failed: %s: %s",
+                    type(exc).__name__,
+                    str(exc)[:300],
+                )
                 return []
 
         return list(dict.fromkeys(value for value in candidates if _browser_candidate(value)))[:8]
