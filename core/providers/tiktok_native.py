@@ -645,10 +645,7 @@ class TikTokNativeProvider(BaseProvider):
                     # without requiring media, then let Chromium observe the
                     # player request made by the same identity.
                     item = self._request_item(video_id, identity, require_media=False)
-                    browser_urls = self._browser_media_urls(
-                        f"https://www.tiktok.com/embed/v2/{video_id}",
-                        identity,
-                    )
+                    browser_urls = self._browser_media_urls(canonical, identity)
                     if browser_urls:
                         selected_identity = identity
                         break
