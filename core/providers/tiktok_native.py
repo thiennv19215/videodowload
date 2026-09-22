@@ -484,6 +484,7 @@ class TikTokNativeProvider(BaseProvider):
         timeout_ms = max(8, int(os.getenv("TIKTOK_BROWSER_TIMEOUT_SECONDS", "25"))) * 1000
         candidates: list[str] = []
         candidate_scores: dict[str, tuple[int, int]] = {}
+        video_responses: list[tuple[str, object]] = []
         profile_dir = tempfile.mkdtemp(prefix="tiktok-browser-", dir="/tmp")
         runtime_home = os.path.join(profile_dir, "home")
         runtime_config = os.path.join(profile_dir, "config")
@@ -548,7 +549,7 @@ class TikTokNativeProvider(BaseProvider):
                         content_type = str(response.headers.get("content-type") or "").lower()
                         is_video_response = content_type.startswith("video/")
                         if is_video_response and _browser_candidate(response_url):
-                            candidates.append(response_url)
+                            video_responses.append((response_url, response))
                             try:
                                 content_length = int(response.headers.get("content-length") or 0)
                             except (TypeError, ValueError):
@@ -566,6 +567,15 @@ class TikTokNativeProvider(BaseProvider):
                         page.wait_for_timeout(min(8000, max(2500, timeout_ms // 3)))
                     except PlaywrightTimeoutError:
                         logger.info("TikTok browser page timed out after DOM load: %s", canonical)
+
+                    for response_url, response in video_responses:
+                        try:
+                            prefix = response.body()[:64]
+                        except Exception:  # noqa: BLE001 - response may have been evicted by Chromium.
+                            continue
+                        if b"ftyp" not in prefix:
+                            continue
+                        candidates.append(response_url)
 
                     try:
                         dom_urls = page.evaluate(
