@@ -643,13 +643,13 @@ class TikTokNativeProvider(BaseProvider):
                             return
 
                     page.on("response", capture_response)
-                    browser_targets = [canonical]
                     video_match = re.search(r"/video/(\d{15,25})", canonical)
                     if video_match:
-                        browser_targets.insert(
-                            0,
+                        browser_targets = [
                             f"https://www.tiktok.com/player/v1/{video_match.group(1)}?music_info=1&description=1",
-                        )
+                        ]
+                    else:
+                        browser_targets = [canonical]
                     for browser_target in browser_targets:
                         try:
                             page.goto(browser_target, wait_until="domcontentloaded", timeout=timeout_ms)
@@ -658,19 +658,6 @@ class TikTokNativeProvider(BaseProvider):
                             logger.info("TikTok browser page timed out after DOM load: %s", browser_target)
                         if candidates:
                             break
-
-                    try:
-                        dom_urls = page.evaluate(
-                            """() => {
-                                const media = Array.from(document.querySelectorAll('video, audio, source'))
-                                    .flatMap((node) => [node.currentSrc, node.src]);
-                                return media;
-                        }"""
-                        )
-                        if isinstance(dom_urls, list):
-                            candidates.extend(value for value in dom_urls if isinstance(value, str))
-                    except Exception:  # noqa: BLE001 - DOM inspection is best effort.
-                        pass
 
                     for cookie in context.cookies("https://www.tiktok.com"):
                         name = str(cookie.get("name") or "")
