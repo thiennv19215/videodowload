@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from core.providers.tiktok_native import TikTokNativeProvider, _find_item, _urls
+from core.providers.tiktok_native import TikTokNativeProvider, _find_item, _player_media_urls, _urls
 
 
 class TikTokNativeProviderTests(unittest.TestCase):
@@ -37,6 +37,17 @@ class TikTokNativeProviderTests(unittest.TestCase):
             "https://v16.tiktokcdn.com/a.mp4",
             "https://v16.tiktokcdn.com/b.mp4",
         ])
+
+    def test_player_caption_redirect_becomes_full_mp4(self):
+        url = (
+            "https://www.tiktok.com/aweme/v1/play/?format=webvtt&video_id="
+            "v14044g50000d62u45fog65s4ssbugug&signaturev3=abc"
+        )
+        result = _player_media_urls({"video_info": {"cla_info": {"caption_infos": [{"url_list": [url]}]}}})
+        self.assertEqual(len(result), 1)
+        self.assertIn("format=mp4", result[0])
+        self.assertIn("source=SmartPlayer", result[0])
+        self.assertIn("video_id=v14044g50000d62u45fog65s4ssbugug", result[0])
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from curl_cffi import requests
 
@@ -274,6 +274,49 @@ def _payload_media_urls(value: object) -> list[str]:
     elif isinstance(value, list):
         for child in value:
             found.extend(_payload_media_urls(child))
+    return list(dict.fromkeys(found))
+
+
+def _player_media_urls(value: object) -> list[str]:
+    """Convert TikTok's player subtitle redirect into the full MP4 stream.
+
+    The public player API may omit ``video_info.url_list`` when downloads are
+    disabled, but it still exposes a signed ``aweme/v1/play`` URL for the
+    caption track. The same signed endpoint returns the complete MP4 when
+    requested with the player format instead of WebVTT.
+    """
+    found: list[str] = []
+    if isinstance(value, Mapping):
+        caption_infos = value.get("caption_infos")
+        if isinstance(caption_infos, list):
+            for caption in caption_infos:
+                if not isinstance(caption, Mapping):
+                    continue
+                for candidate in _urls(caption.get("url_list") or caption.get("urlList")):
+                    parsed = urlsplit(candidate)
+                    if not parsed.path.endswith("/aweme/v1/play/"):
+                        continue
+                    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+                    if not query.get("video_id"):
+                        continue
+                    query["format"] = "mp4"
+                    query["source"] = "SmartPlayer"
+                    found.append(
+                        urlunsplit(
+                            (
+                                parsed.scheme,
+                                parsed.netloc,
+                                parsed.path,
+                                urlencode(query),
+                                parsed.fragment,
+                            )
+                        )
+                    )
+        for child in value.values():
+            found.extend(_player_media_urls(child))
+    elif isinstance(value, list):
+        for child in value:
+            found.extend(_player_media_urls(child))
     return list(dict.fromkeys(found))
 
 
@@ -553,6 +596,17 @@ class TikTokNativeProvider(BaseProvider):
                         request = response.request
                         response_url = response.url
                         content_type = str(response.headers.get("content-type") or "").lower()
+                        if "/player/api/v1/items" in response_url and "json" in content_type:
+                            try:
+                                player_urls = _player_media_urls(response.json())
+                            except Exception:  # noqa: BLE001 - player metadata is best effort.
+                                player_urls = []
+                            for player_url in player_urls:
+                                candidate_scores[player_url] = max(
+                                    candidate_scores.get(player_url, (0, 0)),
+                                    (3, expected_size or 0),
+                                )
+                                candidates.append(player_url)
                         is_video_response = content_type.startswith("video/")
                         if is_video_response and _browser_candidate(response_url):
                             try:
@@ -589,11 +643,21 @@ class TikTokNativeProvider(BaseProvider):
                             return
 
                     page.on("response", capture_response)
-                    try:
-                        page.goto(canonical, wait_until="domcontentloaded", timeout=timeout_ms)
-                        page.wait_for_timeout(min(8000, max(2500, timeout_ms // 3)))
-                    except PlaywrightTimeoutError:
-                        logger.info("TikTok browser page timed out after DOM load: %s", canonical)
+                    browser_targets = [canonical]
+                    video_match = re.search(r"/video/(\d{15,25})", canonical)
+                    if video_match:
+                        browser_targets.insert(
+                            0,
+                            f"https://www.tiktok.com/player/v1/{video_match.group(1)}?music_info=1&description=1",
+                        )
+                    for browser_target in browser_targets:
+                        try:
+                            page.goto(browser_target, wait_until="domcontentloaded", timeout=timeout_ms)
+                            page.wait_for_timeout(min(8000, max(2500, timeout_ms // 3)))
+                        except PlaywrightTimeoutError:
+                            logger.info("TikTok browser page timed out after DOM load: %s", browser_target)
+                        if candidates:
+                            break
 
                     try:
                         dom_urls = page.evaluate(
