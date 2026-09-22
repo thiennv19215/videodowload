@@ -483,6 +483,7 @@ class TikTokNativeProvider(BaseProvider):
 
         timeout_ms = max(8, int(os.getenv("TIKTOK_BROWSER_TIMEOUT_SECONDS", "25"))) * 1000
         candidates: list[str] = []
+        candidate_scores: dict[str, tuple[int, int]] = {}
         profile_dir = tempfile.mkdtemp(prefix="tiktok-browser-", dir="/tmp")
         runtime_home = os.path.join(profile_dir, "home")
         runtime_config = os.path.join(profile_dir, "config")
@@ -548,6 +549,15 @@ class TikTokNativeProvider(BaseProvider):
                         is_video_response = content_type.startswith("video/")
                         if is_video_response and _browser_candidate(response_url):
                             candidates.append(response_url)
+                            try:
+                                content_length = int(response.headers.get("content-length") or 0)
+                            except (TypeError, ValueError):
+                                content_length = 0
+                            host_priority = 2 if "v16-webapp-prime.tiktok.com" in response_url else 1
+                            candidate_scores[response_url] = max(
+                                candidate_scores.get(response_url, (0, 0)),
+                                (host_priority, content_length),
+                            )
                             return
 
                     page.on("response", capture_response)
@@ -586,7 +596,12 @@ class TikTokNativeProvider(BaseProvider):
             finally:
                 shutil.rmtree(profile_dir, ignore_errors=True)
 
-        return list(dict.fromkeys(value for value in candidates if _browser_candidate(value)))[:8]
+        unique_candidates = list(dict.fromkeys(value for value in candidates if _browser_candidate(value)))
+        unique_candidates.sort(
+            key=lambda value: candidate_scores.get(value, (0, 0)),
+            reverse=True,
+        )
+        return unique_candidates[:8]
 
     def extract(self, url: str) -> dict:
         canonical = self._canonical(url)
