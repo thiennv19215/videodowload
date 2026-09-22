@@ -254,7 +254,10 @@ def _browser_candidate(value: object) -> bool:
     lowered = value.lower()
     if any(ext in lowered for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".css", ".js")):
         return False
-    return any(host in lowered for host in ("tiktokcdn.com", "tiktokv.com", "byteoversea.com", "ibytedtos.com"))
+    return any(
+        host in lowered
+        for host in ("tiktokcdn.com", "tiktokv.com", "tiktok.com", "byteoversea.com", "ibytedtos.com")
+    )
 
 
 def _payload_media_urls(value: object) -> list[str]:
@@ -543,18 +546,8 @@ class TikTokNativeProvider(BaseProvider):
                         response_url = response.url
                         content_type = str(response.headers.get("content-type") or "").lower()
                         is_video_response = content_type.startswith("video/")
-                        if (
-                            request.resource_type == "media"
-                            and _browser_candidate(response_url)
-                            and (is_video_response or not content_type)
-                        ):
+                        if is_video_response and _browser_candidate(response_url):
                             candidates.append(response_url)
-                            return
-                        if "json" not in content_type or "/api/" not in response_url:
-                            return
-                        try:
-                            candidates.extend(_payload_media_urls(response.json()))
-                        except Exception:  # noqa: BLE001 - a non-JSON API body is harmless.
                             return
 
                     page.on("response", capture_response)
