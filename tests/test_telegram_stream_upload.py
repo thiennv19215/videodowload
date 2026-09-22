@@ -26,6 +26,7 @@ class TelegramStreamUploadTests(unittest.TestCase):
         }
 
         with (
+            patch.dict("os.environ", {"TELEGRAM_DIRECT_URL": "false"}),
             patch("core.telegram_bot.extract_video", return_value=metadata),
             patch(
                 "core.telegram_bot.open_stream_proxy",
@@ -88,6 +89,7 @@ class TelegramStreamUploadTests(unittest.TestCase):
             ) as send_message,
             patch.object(bot, "_api_call", return_value={"ok": True}),
         ):
+            send_url.return_value = {"ok": False, "description": "direct URL failed"}
             bot.handle_message(
                 {
                     "message_id": 2,
@@ -97,7 +99,7 @@ class TelegramStreamUploadTests(unittest.TestCase):
                 }
             )
 
-        send_url.assert_not_called()
+        send_url.assert_called_once()
         self.assertEqual(send_message.call_count, 2)
         error_call = send_message.call_args_list[-1]
         self.assertIn("Không thể tải video", error_call.args[1])

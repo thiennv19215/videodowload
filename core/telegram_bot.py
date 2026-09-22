@@ -501,6 +501,29 @@ class TelegramBotService:
 
             from urllib.parse import parse_qs, urlparse
 
+            # Let Telegram fetch the public stream directly.  This removes the
+            # VPS -> Telegram double transfer and avoids buffering the entire
+            # video in RAM.  Keep the old proxy/upload path as a compatibility
+            # fallback for providers or deployments Telegram cannot reach.
+            direct_url_enabled = os.getenv("TELEGRAM_DIRECT_URL", "true").lower() in {
+                "1",
+                "true",
+                "yes",
+            }
+            if direct_url_enabled:
+                direct_res = self.send_video_url(
+                    chat_id,
+                    video_url=str(download_url),
+                    caption=caption,
+                    duration=duration,
+                    reply_to_message_id=message_id,
+                )
+                if isinstance(direct_res, dict) and direct_res.get("ok") is True:
+                    if status_msg_id:
+                        self._api_call("deleteMessage", data={"chat_id": chat_id, "message_id": status_msg_id})
+                    return
+                logger.warning("Telegram direct URL delivery failed; falling back to proxy upload")
+
             token = (parse_qs(urlparse(download_url).query).get("t") or [None])[0]
             if not token:
                 raise ValueError("Link video không chứa token stream hợp lệ")

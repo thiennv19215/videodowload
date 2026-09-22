@@ -53,7 +53,7 @@ class TelegramBotTests(unittest.TestCase):
     @patch.object(TelegramBotService, "_api_call")
     @patch("core.telegram_bot.open_stream_proxy")
     @patch("core.telegram_bot.extract_video")
-    def test_handle_video_uploads_file(
+    def test_handle_video_uses_direct_url_first(
         self,
         mock_extract,
         mock_open_stream,
@@ -73,7 +73,7 @@ class TelegramBotTests(unittest.TestCase):
         upstream = io.BytesIO(b"video-bytes")
         upstream.headers = {}
         mock_open_stream.return_value = (upstream, 200, {})
-        mock_send_file.return_value = {"ok": True}
+        mock_send_url.return_value = {"ok": True}
 
         self.bot.handle_message(
             {
@@ -85,9 +85,9 @@ class TelegramBotTests(unittest.TestCase):
         )
 
         mock_extract.assert_called_once()
-        mock_send_url.assert_not_called()
-        mock_send_file.assert_called_once()
-        caption = mock_send_file.call_args.kwargs["caption"]
+        mock_send_url.assert_called_once()
+        mock_send_file.assert_not_called()
+        caption = mock_send_url.call_args.kwargs["caption"]
         self.assertIn("TikToker (@creator)", caption)
         self.assertIn("Thời lượng:</b> 15s", caption)
         self.assertTrue(mock_api_call.called)
