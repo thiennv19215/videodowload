@@ -585,7 +585,17 @@ class TikTokNativeProvider(BaseProvider):
                             }"""
                         )
                         if isinstance(dom_urls, list):
-                            candidates.extend(value for value in dom_urls if isinstance(value, str))
+                            for value in dom_urls:
+                                if not _browser_candidate(value):
+                                    continue
+                                candidates.append(value)
+                                # The embed/player DOM source is tied to the
+                                # requested post. Prefer it over background
+                                # feed/preload responses captured from the page.
+                                candidate_scores[value] = max(
+                                    candidate_scores.get(value, (0, 0)),
+                                    (3, 0),
+                                )
                     except Exception:  # noqa: BLE001 - DOM inspection is best effort.
                         pass
 
@@ -635,7 +645,10 @@ class TikTokNativeProvider(BaseProvider):
                     # without requiring media, then let Chromium observe the
                     # player request made by the same identity.
                     item = self._request_item(video_id, identity, require_media=False)
-                    browser_urls = self._browser_media_urls(canonical, identity)
+                    browser_urls = self._browser_media_urls(
+                        f"https://www.tiktok.com/embed/v2/{video_id}",
+                        identity,
+                    )
                     if browser_urls:
                         selected_identity = identity
                         break
