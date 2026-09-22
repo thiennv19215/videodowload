@@ -542,10 +542,7 @@ class TikTokNativeProvider(BaseProvider):
                         request = response.request
                         response_url = response.url
                         content_type = str(response.headers.get("content-type") or "").lower()
-                        is_video_response = content_type.startswith("video/") or content_type in {
-                            "application/octet-stream",
-                            "binary/octet-stream",
-                        }
+                        is_video_response = content_type.startswith("video/")
                         if (
                             request.resource_type == "media"
                             and _browser_candidate(response_url)
