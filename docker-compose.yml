@@ -38,6 +38,9 @@ services:
       PUBLIC_RATE_LIMIT_PER_MINUTE: "120"
       PUBLIC_STREAM_RATE_LIMIT_PER_MINUTE: "120"
       MAX_GLOBAL_BATCH_WORKERS: "30"
+      TIKTOK_BROWSER_ENABLED: "true"
+      TIKTOK_BROWSER_EXECUTABLE: "/usr/bin/chromium"
+      TIKTOK_BROWSER_TIMEOUT_SECONDS: "25"
     volumes:
       - merge-cache:/app/downloads
       - ./state:/app/state

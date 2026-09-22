@@ -16,6 +16,7 @@ import logging
 import os
 import random
 import re
+import shutil
 import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
@@ -242,6 +243,35 @@ class _TikTokMediaUnavailable(RuntimeError):
     """The post metadata exists but TikTok omitted every playable stream."""
 
 
+_BROWSER_LOCK = threading.Lock()
+
+
+def _browser_candidate(value: object) -> bool:
+    """Keep only likely video CDN resources from a browser page."""
+    if not isinstance(value, str) or not value.startswith(("http://", "https://")):
+        return False
+    lowered = value.lower()
+    if any(ext in lowered for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".css", ".js")):
+        return False
+    return any(host in lowered for host in ("tiktokcdn.com", "tiktokv.com", "byteoversea.com", "ibytedtos.com"))
+
+
+def _payload_media_urls(value: object) -> list[str]:
+    """Extract media fields from JSON captured by the browser."""
+    found: list[str] = []
+    if isinstance(value, Mapping):
+        for key in ("playAddr", "downloadAddr", "playUrl", "downloadUrl", "urlList", "UrlList"):
+            for candidate in _urls(value.get(key)):
+                if _browser_candidate(candidate):
+                    found.append(candidate)
+        for child in value.values():
+            found.extend(_payload_media_urls(child))
+    elif isinstance(value, list):
+        for child in value:
+            found.extend(_payload_media_urls(child))
+    return list(dict.fromkeys(found))
+
+
 @dataclass
 class _TikTokIdentity:
     name: str
@@ -376,7 +406,13 @@ class TikTokNativeProvider(BaseProvider):
             logger.debug("TikTok short-link resolve failed: %s", exc)
         return url
 
-    def _request_item(self, video_id: str, identity: _TikTokIdentity) -> Mapping:
+    def _request_item(
+        self,
+        video_id: str,
+        identity: _TikTokIdentity,
+        *,
+        require_media: bool = True,
+    ) -> Mapping:
         client = identity.client()
         pairs = [
             ("aid", "1988"), ("app_language", "en"), ("app_name", "tiktok_web"),
@@ -414,9 +450,120 @@ class TikTokNativeProvider(BaseProvider):
             + _urls(video.get("downloadAddr"))
             + [url for entry in (video.get("bitrateInfo") or []) if isinstance(entry, Mapping) for url in _urls(entry.get("PlayAddr") or entry.get("playAddr") or entry.get("UrlList") or entry.get("urlList"))]
         ))
-        if not media_urls:
+        if not media_urls and require_media:
             raise _TikTokMediaUnavailable("TikTok native API không có playAddr/downloadAddr")
         return item
+
+    def _browser_media_urls(self, canonical: str, identity: _TikTokIdentity) -> list[str]:
+        """Use a real Chromium page as a TikTok-only media fallback.
+
+        TikTok sometimes returns the post metadata from ``/api/item/detail/``
+        but withholds the CDN fields from the API caller. The browser player
+        can still receive the signed media request, so capture only the media
+        URLs created by that page and keep the identity's cookies in memory.
+        """
+        if os.getenv("TIKTOK_BROWSER_ENABLED", "true").lower() not in {"1", "true", "yes"}:
+            return []
+        executable = os.getenv("TIKTOK_BROWSER_EXECUTABLE", "").strip()
+        if not executable:
+            executable = shutil.which("chromium") or shutil.which("chromium-browser") or ""
+        if not executable:
+            logger.warning("TikTok browser fallback skipped: Chromium executable not found")
+            return []
+        try:
+            from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            logger.warning("TikTok browser fallback skipped: Playwright is not installed")
+            return []
+
+        timeout_ms = max(8, int(os.getenv("TIKTOK_BROWSER_TIMEOUT_SECONDS", "25"))) * 1000
+        candidates: list[str] = []
+        with _BROWSER_LOCK:
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(
+                        headless=True,
+                        executable_path=executable,
+                        args=[
+                            "--no-sandbox",
+                            "--disable-dev-shm-usage",
+                            "--disable-blink-features=AutomationControlled",
+                            "--disable-background-networking",
+                        ],
+                    )
+                    context = browser.new_context(
+                        user_agent=identity.user_agent,
+                        locale="en-US",
+                        timezone_id="America/Los_Angeles",
+                        viewport={"width": 1920, "height": 1080},
+                        extra_http_headers={
+                            "Accept-Language": "en-US,en;q=0.9",
+                            "Referer": "https://www.tiktok.com/",
+                        },
+                    )
+                    browser_cookies = [
+                        {
+                            "name": str(name),
+                            "value": str(value),
+                            "domain": ".tiktok.com",
+                            "path": "/",
+                        }
+                        for name, value in identity.cookies.items()
+                        if str(name) and str(value)
+                    ]
+                    if browser_cookies:
+                        context.add_cookies(browser_cookies)
+                    page = context.new_page()
+
+                    def capture_response(response) -> None:
+                        request = response.request
+                        response_url = response.url
+                        if request.resource_type == "media" and _browser_candidate(response_url):
+                            candidates.append(response_url)
+                            return
+                        content_type = str(response.headers.get("content-type") or "").lower()
+                        if "json" not in content_type or "/api/" not in response_url:
+                            return
+                        try:
+                            candidates.extend(_payload_media_urls(response.json()))
+                        except Exception:  # noqa: BLE001 - a non-JSON API body is harmless.
+                            return
+
+                    page.on("response", capture_response)
+                    try:
+                        page.goto(canonical, wait_until="domcontentloaded", timeout=timeout_ms)
+                        page.wait_for_timeout(min(8000, max(2500, timeout_ms // 3)))
+                    except PlaywrightTimeoutError:
+                        logger.info("TikTok browser page timed out after DOM load: %s", canonical)
+
+                    try:
+                        dom_urls = page.evaluate(
+                            """() => {
+                                const media = Array.from(document.querySelectorAll('video, audio, source'))
+                                    .flatMap((node) => [node.currentSrc, node.src]);
+                                const resources = performance.getEntriesByType('resource')
+                                    .map((entry) => entry.name);
+                                return [...media, ...resources];
+                            }"""
+                        )
+                        if isinstance(dom_urls, list):
+                            candidates.extend(value for value in dom_urls if isinstance(value, str))
+                    except Exception:  # noqa: BLE001 - DOM inspection is best effort.
+                        pass
+
+                    for cookie in context.cookies("https://www.tiktok.com"):
+                        name = str(cookie.get("name") or "")
+                        value = str(cookie.get("value") or "")
+                        if name and value:
+                            identity.cookies[name] = value
+                    context.close()
+                    browser.close()
+            except Exception as exc:  # noqa: BLE001 - fallback must not break native extraction.
+                logger.warning("TikTok browser fallback failed: %s", type(exc).__name__)
+                return []
+
+        return list(dict.fromkeys(value for value in candidates if _browser_candidate(value)))[:8]
 
     def extract(self, url: str) -> dict:
         canonical = self._canonical(url)
@@ -427,6 +574,7 @@ class TikTokNativeProvider(BaseProvider):
         failures: list[str] = []
         item: Mapping | None = None
         selected_identity: _TikTokIdentity | None = None
+        browser_urls: list[str] = []
         for _ in range(len(self._identity_pool._identities)):
             identity = self._identity_pool.next()
             try:
@@ -435,6 +583,19 @@ class TikTokNativeProvider(BaseProvider):
                 break
             except _TikTokMediaUnavailable as exc:
                 identity.fail()
+                try:
+                    # The native response still contains metadata. Re-read it
+                    # without requiring media, then let Chromium observe the
+                    # player request made by the same identity.
+                    item = self._request_item(video_id, identity, require_media=False)
+                    browser_urls = self._browser_media_urls(canonical, identity)
+                    if browser_urls:
+                        selected_identity = identity
+                        break
+                    item = None
+                except Exception as browser_exc:  # noqa: BLE001 - rotate identity.
+                    logger.info("TikTok browser identity %s failed: %s", identity.name, type(browser_exc).__name__)
+                    item = None
                 failures.append(f"{identity.name}: media unavailable")
             except Exception as exc:  # noqa: BLE001 - rotate to the next identity.
                 failures.append(f"{identity.name}: {type(exc).__name__}")
@@ -446,7 +607,7 @@ class TikTokNativeProvider(BaseProvider):
                 + ")"
             )
         video = item.get("video") if isinstance(item.get("video"), Mapping) else {}
-        urls = list(dict.fromkeys(
+        urls = browser_urls or list(dict.fromkeys(
             _urls(_first(video, "playAddr", "downloadAddr"))
             + _urls(video.get("downloadAddr"))
             + [url for entry in (video.get("bitrateInfo") or []) if isinstance(entry, Mapping) for url in _urls(entry.get("PlayAddr") or entry.get("playAddr") or entry.get("UrlList") or entry.get("urlList"))]
