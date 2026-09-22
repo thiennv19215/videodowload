@@ -541,10 +541,18 @@ class TikTokNativeProvider(BaseProvider):
                     def capture_response(response) -> None:
                         request = response.request
                         response_url = response.url
-                        if request.resource_type == "media" and _browser_candidate(response_url):
+                        content_type = str(response.headers.get("content-type") or "").lower()
+                        is_video_response = content_type.startswith("video/") or content_type in {
+                            "application/octet-stream",
+                            "binary/octet-stream",
+                        }
+                        if (
+                            request.resource_type == "media"
+                            and _browser_candidate(response_url)
+                            and (is_video_response or not content_type)
+                        ):
                             candidates.append(response_url)
                             return
-                        content_type = str(response.headers.get("content-type") or "").lower()
                         if "json" not in content_type or "/api/" not in response_url:
                             return
                         try:
@@ -564,9 +572,7 @@ class TikTokNativeProvider(BaseProvider):
                             """() => {
                                 const media = Array.from(document.querySelectorAll('video, audio, source'))
                                     .flatMap((node) => [node.currentSrc, node.src]);
-                                const resources = performance.getEntriesByType('resource')
-                                    .map((entry) => entry.name);
-                                return [...media, ...resources];
+                                return media;
                             }"""
                         )
                         if isinstance(dom_urls, list):
