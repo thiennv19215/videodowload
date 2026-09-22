@@ -1,6 +1,7 @@
 import base64
 import binascii
 import html
+import json
 import logging
 import os
 import re
@@ -41,10 +42,25 @@ class TikTokProvider(BaseProvider):
 
     @staticmethod
     def _resolve_short_url(url: str) -> str:
-        """Resolve TikTok share links so author metadata can use the canonical username."""
+        """Resolve TikTok share links to a usable canonical video URL.
+
+        Some TikTok short links redirect to ``/@/video/0`` for non-browser
+        clients.  That redirect is not a video URL, but TikTok's oEmbed
+        endpoint can still return the real author and video id.  Prefer that
+        recovery path before handing the URL to third-party downloaders.
+        """
         host = (urlparse(url).hostname or "").lower().rstrip(".")
         if host not in {"vt.tiktok.com", "vm.tiktok.com"}:
             return url
+
+        def is_canonical_video(value: str) -> bool:
+            return bool(
+                re.search(
+                    r"https?://(?:www\.)?tiktok\.com/@[a-zA-Z0-9_.-]+/video/\d{15,25}(?:[/?#]|$)",
+                    value,
+                )
+            )
+
         request = Request(
             url,
             headers={
@@ -59,8 +75,36 @@ class TikTokProvider(BaseProvider):
             )
             with opener.open(request, timeout=5) as response:
                 resolved = validate_public_http_url(response.geturl(), resolve_dns=False)
-            if url_matches_hosts(resolved, TIKTOK_HOSTS):
+            if url_matches_hosts(resolved, TIKTOK_HOSTS) and is_canonical_video(resolved):
                 return resolved
+
+            # TikTok may return a broken fallback such as /@/video/0 while
+            # oEmbed still knows the actual video behind the short link.
+            oembed_url = "https://www.tiktok.com/oembed?" + urlencode({"url": url})
+            oembed_request = Request(
+                oembed_url,
+                headers={
+                    "Accept": "application/json",
+                    "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36",
+                },
+            )
+            with opener.open(oembed_request, timeout=5) as response:
+                payload = json.loads(response.read().decode("utf-8", errors="ignore"))
+
+            candidates = []
+            if isinstance(payload, dict):
+                embed_id = str(payload.get("embed_product_id") or "").strip()
+                author = str(payload.get("author_unique_id") or "").strip()
+                if author and embed_id.isdigit():
+                    candidates.append(f"https://www.tiktok.com/@{author}/video/{embed_id}")
+                embed_html = str(payload.get("html") or "")
+                candidates.extend(re.findall(
+                    r'https://www\.tiktok\.com/@[a-zA-Z0-9_.-]+/video/\d{15,25}',
+                    html.unescape(embed_html),
+                ))
+            for candidate in candidates:
+                if is_canonical_video(candidate):
+                    return candidate
         except Exception as exc:  # noqa: BLE001 - metadata enrichment must not block extraction.
             logger.debug("Không resolve được link TikTok rút gọn: %s", exc)
         return url
@@ -219,7 +263,7 @@ class TikTokProvider(BaseProvider):
         username = user_match.group(1) if user_match else ""
 
         video_id = ""
-        id_match = re.search(r"/video/(\d+)", url)
+        id_match = re.search(r"/video/(\d+)", canonical_url) or re.search(r"/video/(\d+)", url)
         if id_match:
             video_id = id_match.group(1)
         else:

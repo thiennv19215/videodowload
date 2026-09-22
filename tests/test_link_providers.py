@@ -89,6 +89,43 @@ class LinkProviderRegistryTests(unittest.TestCase):
             "https://www.tiktok.com/@nguyenthien/video/7597879142901697799",
         )
 
+    def test_short_url_uses_oembed_when_tiktok_redirect_is_broken(self):
+        redirect_response = Mock()
+        redirect_response.geturl.return_value = "https://www.tiktok.com/@/video/0"
+        redirect_response.__enter__ = Mock(return_value=redirect_response)
+        redirect_response.__exit__ = Mock(return_value=False)
+
+        oembed_response = Mock()
+        oembed_response.read.return_value = (
+            b'{"author_unique_id":"hienngangreview95",'
+            b'"embed_product_id":"7603733194134818066"}'
+        )
+        oembed_response.__enter__ = Mock(return_value=oembed_response)
+        oembed_response.__exit__ = Mock(return_value=False)
+
+        provider_response = Mock()
+        provider_response.read.return_value = (
+            b'<p class="maintext">Caption</p>'
+            b'<a href="https://tikcdn.io/video.mp4" class="download_link">Download</a>'
+        )
+        provider_response.__enter__ = Mock(return_value=provider_response)
+        provider_response.__exit__ = Mock(return_value=False)
+
+        opener = Mock()
+        opener.open.side_effect = [redirect_response, oembed_response, provider_response]
+
+        with patch(
+            "core.providers.tiktok.validate_public_http_url",
+            side_effect=lambda value, **_: value,
+        ), patch("core.providers.tiktok.build_opener", return_value=opener):
+            result = SssTikLinkProvider().extract("https://vt.tiktok.com/ZSqKpGaKL/p")
+
+        self.assertEqual(
+            result["webpage_url"],
+            "https://www.tiktok.com/@hienngangreview95/video/7603733194134818066",
+        )
+        self.assertEqual(result["id"], "7603733194134818066")
+
 
     def test_uses_platform_provider_before_generic_fallback(self):
         tiktok = FakeProvider(
