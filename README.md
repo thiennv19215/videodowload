@@ -420,7 +420,7 @@ chưa thay kiến trúc lưu trạng thái.
 
 Provider mặc định được đăng ký theo thứ tự:
 
-1. `TikTokProvider` gọi TikTok Web API `/api/item/detail/`, parse `playAddr`/`downloadAddr` và giữ các mirror CDN để stream trực tiếp.
+1. `TikTokProvider` gọi TikTok Web API `/api/item/detail/`, parse `playAddr`/`downloadAddr` và giữ các mirror CDN để stream trực tiếp. Provider có identity pool nhẹ trong RAM; mỗi identity giữ riêng UA/device/cookie/proxy và được cooldown khi TikTok risk-control hoặc trả media rỗng.
 2. `DouyinProvider`, `FacebookProvider` và `YouTubeProvider` xử lý nền tảng tương ứng.
 3. `GenericProvider` dùng yt-dlp và luôn đứng cuối làm fallback.
 

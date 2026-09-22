@@ -16,25 +16,18 @@ class TikTokNativeProviderTests(unittest.TestCase):
         self.assertEqual(_find_item({"itemInfo": {"itemStruct": item}}), item)
 
     def test_extract_uses_native_api_response(self):
-        response = Mock()
-        response.status_code = 200
-        response.content = b"{}"
-        response.json.return_value = {
-            "itemInfo": {
-                "itemStruct": {
-                    "id": "6718335390845095173",
-                    "desc": "native caption",
-                    "author": {"uniqueId": "creator", "nickname": "Creator"},
-                    "video": {
-                        "playAddr": {"urlList": ["https://v16.tiktokcdn.com/a.mp4"]},
-                        "downloadAddr": "https://v16.tiktokcdn.com/b.mp4",
-                    },
-                    "stats": {"playCount": 12},
-                }
-            }
+        item = {
+            "id": "6718335390845095173",
+            "desc": "native caption",
+            "author": {"uniqueId": "creator", "nickname": "Creator"},
+            "video": {
+                "playAddr": {"urlList": ["https://v16.tiktokcdn.com/a.mp4"]},
+                "downloadAddr": "https://v16.tiktokcdn.com/b.mp4",
+            },
+            "stats": {"playCount": 12},
         }
-        with patch.object(TikTokNativeProvider, "_canonical", return_value="https://www.tiktok.com/@creator/video/6718335390845095173"), patch(
-            "core.providers.tiktok_native.requests.get", return_value=response
+        with patch.object(TikTokNativeProvider, "_canonical", return_value="https://www.tiktok.com/@creator/video/6718335390845095173"), patch.object(
+            TikTokNativeProvider, "_request_item", return_value=item
         ):
             result = TikTokNativeProvider().extract("https://vt.tiktok.com/example")
 

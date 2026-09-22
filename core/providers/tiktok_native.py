@@ -16,8 +16,10 @@ import logging
 import os
 import random
 import re
+import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from urllib.parse import quote
 
 from curl_cffi import requests
@@ -144,7 +146,7 @@ def _seal(payload: bytes, key: Sequence[int]) -> str:
     return base64.b64encode(raw).decode().translate(_TO_CUSTOM)
 
 
-def _sign(pairs: list[tuple[str, str]], user_agent: str) -> str:
+def _sign(pairs: list[tuple[str, str]], user_agent: str, *, ms_token: str = "") -> str:
     now = int(time.time())
     nonce = int(time.time() * 1_000_000) & _MASK32
     nonce2 = (~nonce) & _MASK32
@@ -169,7 +171,7 @@ def _sign(pairs: list[tuple[str, str]], user_agent: str) -> str:
         checksum ^= value[1]
     dyno_fields[0x20] = _field(str(checksum), _ENC_B)
     dyno = _seal(_pack(dyno_fields), [rng.getrandbits(32) for _ in range(12)])
-    sealed_query = f"{query}&X-Dynosaur={dyno}&msToken="
+    sealed_query = f"{query}&X-Dynosaur={dyno}&msToken={ms_token}"
     qmd5 = hashlib.md5(sealed_query.encode()).hexdigest().encode()
     amd5 = hashlib.md5(user_agent.encode()).hexdigest().encode()
     bmd5 = hashlib.md5(b"").hexdigest().encode()
@@ -236,10 +238,109 @@ def _find_item(payload: object) -> Mapping | None:
     return None
 
 
+class _TikTokMediaUnavailable(RuntimeError):
+    """The post metadata exists but TikTok omitted every playable stream."""
+
+
+@dataclass
+class _TikTokIdentity:
+    name: str
+    user_agent: str
+    cookies: dict[str, str]
+    proxy: str = ""
+    device_id: str = ""
+    cooldown_until: float = 0.0
+    failures: int = 0
+    session: object | None = None
+
+    def available(self, now: float) -> bool:
+        return now >= self.cooldown_until
+
+    def client(self):
+        if self.session is None:
+            session = requests.Session(impersonate="chrome131")
+            if self.cookies:
+                session.cookies.update(self.cookies)
+            self.session = session
+            # A cookie-less identity is bootstrapped once, like the guest
+            # identities in the reference project. Cookies stay inside this
+            # identity and are never placed in the returned media payload.
+            if not self.cookies:
+                session.get(
+                    "https://www.tiktok.com/",
+                    headers={"User-Agent": self.user_agent, "Accept-Language": "en-US,en;q=0.9"},
+                    timeout=10,
+                    **({"proxy": self.proxy} if self.proxy else {}),
+                )
+                self.cookies = {str(key): str(value) for key, value in session.cookies.items()}
+        return self.session
+
+    def fail(self, *, permanent: bool = False) -> None:
+        self.failures += 1
+        seconds = float(os.getenv("TIKTOK_IDENTITY_COOLDOWN_SECONDS", "30"))
+        if permanent:
+            seconds *= 4
+        self.cooldown_until = time.time() + max(1.0, seconds)
+
+
+class _TikTokIdentityPool:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cursor = 0
+        self._identities = self._load()
+
+    @staticmethod
+    def _load() -> list[_TikTokIdentity]:
+        raw = os.getenv("TIKTOK_IDENTITIES_JSON", "").strip()
+        specs: list[Mapping] = []
+        if raw:
+            try:
+                decoded = json.loads(raw)
+                if isinstance(decoded, list):
+                    specs = [entry for entry in decoded if isinstance(entry, Mapping)]
+            except json.JSONDecodeError:
+                logger.warning("TIKTOK_IDENTITIES_JSON không hợp lệ; dùng guest identities")
+        if not specs:
+            count = max(1, min(8, int(os.getenv("TIKTOK_IDENTITY_COUNT", "3"))))
+            specs = [{} for _ in range(count)]
+        identities: list[_TikTokIdentity] = []
+        for index, spec in enumerate(specs, 1):
+            cookies = spec.get("cookies") or {}
+            identities.append(
+                _TikTokIdentity(
+                    name=str(spec.get("name") or f"guest-{index}"),
+                    user_agent=str(spec.get("user_agent") or _UA),
+                    cookies={str(key): str(value) for key, value in cookies.items()} if isinstance(cookies, Mapping) else {},
+                    proxy=str(spec.get("proxy") or ""),
+                    device_id=str(spec.get("device_id") or random.randint(10**18, 10**19 - 1)),
+                )
+            )
+        return identities
+
+    def next(self) -> _TikTokIdentity:
+        with self._lock:
+            now = time.time()
+            for _ in range(len(self._identities)):
+                identity = self._identities[self._cursor % len(self._identities)]
+                self._cursor = (self._cursor + 1) % len(self._identities)
+                if identity.available(now):
+                    return identity
+            # If all are cooling down, use the least recently failed one. The
+            # request is still bounded and the next call can rotate again.
+            return min(self._identities, key=lambda item: item.cooldown_until)
+
+    def snapshot(self) -> list[dict[str, object]]:
+        return [
+            {"name": item.name, "failures": item.failures, "cooldown_until": item.cooldown_until}
+            for item in self._identities
+        ]
+
+
 class TikTokNativeProvider(BaseProvider):
     name = "tiktok-native"
     platform = "tiktok"
     parallel_group = "tiktok-direct"
+    _identity_pool = _TikTokIdentityPool()
 
     def can_handle(self, url: str) -> bool:
         enabled = os.getenv("ENABLE_TIKTOK_PROVIDER", "true").lower() in {"1", "true", "yes"}
@@ -275,17 +376,13 @@ class TikTokNativeProvider(BaseProvider):
             logger.debug("TikTok short-link resolve failed: %s", exc)
         return url
 
-    def extract(self, url: str) -> dict:
-        canonical = self._canonical(url)
-        video_match = re.search(r"/video/(\d{15,25})", canonical)
-        if not video_match:
-            raise ProviderError("Không xác định được TikTok video_id từ link")
-        video_id = video_match.group(1)
+    def _request_item(self, video_id: str, identity: _TikTokIdentity) -> Mapping:
+        client = identity.client()
         pairs = [
             ("aid", "1988"), ("app_language", "en"), ("app_name", "tiktok_web"),
             ("browser_language", "en-US"), ("browser_name", "Mozilla"), ("browser_online", "true"),
             ("browser_platform", "Win32"), ("browser_version", "5.0 (Windows)"), ("channel", "tiktok_web"),
-            ("cookie_enabled", "true"), ("device_id", str(random.randint(10**18, 10**19 - 1))),
+            ("cookie_enabled", "true"), ("device_id", identity.device_id),
             ("device_platform", "web_pc"), ("focus_state", "true"), ("from_page", "user"),
             ("history_len", "4"), ("is_fullscreen", "false"), ("is_page_visible", "true"),
             ("language", "en"), ("os", "windows"), ("priority_region", "US"), ("referer", ""),
@@ -293,12 +390,13 @@ class TikTokNativeProvider(BaseProvider):
             ("screen_width", "1920"), ("tz_name", "America/Los_Angeles"), ("webcast_language", "en"),
             ("itemId", video_id),
         ]
-        signed = _sign(pairs, _UA)
-        response = requests.get(
+        ms_token = str(identity.cookies.get("msToken") or identity.cookies.get("ms_token") or "")
+        signed = _sign(pairs, identity.user_agent, ms_token=ms_token)
+        response = client.get(
             f"{_ENDPOINT}?{signed}",
-            headers={"User-Agent": _UA, "Referer": "https://www.tiktok.com/", "Origin": "https://www.tiktok.com", "Accept": "application/json"},
-            impersonate="chrome131",
+            headers={"User-Agent": identity.user_agent, "Referer": "https://www.tiktok.com/", "Origin": "https://www.tiktok.com", "Accept": "application/json"},
             timeout=max(8, int(os.getenv("TIKTOK_NATIVE_TIMEOUT_SECONDS", "20"))),
+            **({"proxy": identity.proxy} if identity.proxy else {}),
         )
         if response.status_code >= 400 or not response.content:
             raise ProviderError(f"TikTok native API trả HTTP {response.status_code} hoặc body rỗng")
@@ -308,7 +406,45 @@ class TikTokNativeProvider(BaseProvider):
             raise ProviderError("TikTok native API trả JSON không hợp lệ") from exc
         item = _find_item(payload)
         if not item:
-            raise ProviderError("TikTok native API không trả itemStruct; có thể bị risk-control")
+            identity.fail(permanent=True)
+            raise ProviderError("TikTok native API không trả itemStruct; identity bị risk-control")
+        video = item.get("video") if isinstance(item.get("video"), Mapping) else {}
+        media_urls = list(dict.fromkeys(
+            _urls(_first(video, "playAddr", "downloadAddr"))
+            + _urls(video.get("downloadAddr"))
+            + [url for entry in (video.get("bitrateInfo") or []) if isinstance(entry, Mapping) for url in _urls(entry.get("PlayAddr") or entry.get("playAddr") or entry.get("UrlList") or entry.get("urlList"))]
+        ))
+        if not media_urls:
+            raise _TikTokMediaUnavailable("TikTok native API không có playAddr/downloadAddr")
+        return item
+
+    def extract(self, url: str) -> dict:
+        canonical = self._canonical(url)
+        video_match = re.search(r"/video/(\d{15,25})", canonical)
+        if not video_match:
+            raise ProviderError("Không xác định được TikTok video_id từ link")
+        video_id = video_match.group(1)
+        failures: list[str] = []
+        item: Mapping | None = None
+        selected_identity: _TikTokIdentity | None = None
+        for _ in range(len(self._identity_pool._identities)):
+            identity = self._identity_pool.next()
+            try:
+                item = self._request_item(video_id, identity)
+                selected_identity = identity
+                break
+            except _TikTokMediaUnavailable as exc:
+                identity.fail()
+                failures.append(f"{identity.name}: media unavailable")
+            except Exception as exc:  # noqa: BLE001 - rotate to the next identity.
+                failures.append(f"{identity.name}: {type(exc).__name__}")
+                logger.warning("TikTok identity %s failed: %s", identity.name, exc)
+        if item is None:
+            raise ProviderError(
+                "TikTok không trả URL media sau khi thử identity pool ("
+                + ", ".join(failures)
+                + ")"
+            )
         video = item.get("video") if isinstance(item.get("video"), Mapping) else {}
         urls = list(dict.fromkeys(
             _urls(_first(video, "playAddr", "downloadAddr"))
@@ -316,10 +452,11 @@ class TikTokNativeProvider(BaseProvider):
             + [url for entry in (video.get("bitrateInfo") or []) if isinstance(entry, Mapping) for url in _urls(entry.get("PlayAddr") or entry.get("playAddr") or entry.get("UrlList") or entry.get("urlList"))]
         ))
         if not urls:
-            raise ProviderError("TikTok native API không có playAddr/downloadAddr")
+            raise _TikTokMediaUnavailable("TikTok native API không có playAddr/downloadAddr")
         author = item.get("author") if isinstance(item.get("author"), Mapping) else {}
         stats = item.get("stats") if isinstance(item.get("stats"), Mapping) else {}
         caption = str(item.get("desc") or "").strip()
-        formats = [{"format_id": f"tiktok-native-{index}", "format_note": "TikTok CDN", "url": value, "mirrors": urls, "ext": "mp4", "vcodec": "h264", "acodec": "aac", "http_headers": {"User-Agent": _UA, "Referer": "https://www.tiktok.com/"}} for index, value in enumerate(urls, 1)]
+        media_headers = {"User-Agent": (selected_identity.user_agent if selected_identity else _UA), "Referer": "https://www.tiktok.com/"}
+        formats = [{"format_id": f"tiktok-native-{index}", "format_note": "TikTok CDN", "url": value, "mirrors": urls, "ext": "mp4", "vcodec": "h264", "acodec": "aac", "http_headers": media_headers} for index, value in enumerate(urls, 1)]
         username = str(_first(author, "uniqueId", "nickname") or "")
         return {"id": video_id, "title": caption or f"TikTok Video {video_id}", "caption": caption, "description": caption, "thumbnail": (_urls(video.get("cover")) or _urls(video.get("originCover")) or [None])[0], "duration": video.get("duration"), "extractor_key": "TikTok", "uploader": str(author.get("nickname") or username), "uploader_id": username, "channel": str(author.get("nickname") or username), "channel_id": str(author.get("id") or ""), "webpage_url": canonical, "formats": formats, "view_count": stats.get("playCount"), "like_count": stats.get("diggCount"), "comment_count": stats.get("commentCount"), "share_count": stats.get("shareCount"), "_user": {"id": username, "username": username, "display_name": str(author.get("nickname") or username), "avatar_url": (_urls(author.get("avatarLarger")) or [None])[0], "profile_url": f"https://www.tiktok.com/@{username}" if username else None}, "_link_provider": self.name}
