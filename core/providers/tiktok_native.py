@@ -666,6 +666,12 @@ class TikTokNativeProvider(BaseProvider):
         stats = item.get("stats") if isinstance(item.get("stats"), Mapping) else {}
         caption = str(item.get("desc") or "").strip()
         media_headers = {"User-Agent": (selected_identity.user_agent if selected_identity else _UA), "Referer": "https://www.tiktok.com/"}
+        if selected_identity and selected_identity.cookies:
+            media_headers["Cookie"] = "; ".join(
+                f"{name}={value}"
+                for name, value in selected_identity.cookies.items()
+                if str(name).strip() and str(value).strip()
+            )
         formats = [{"format_id": f"tiktok-native-{index}", "format_note": "TikTok CDN", "url": value, "mirrors": urls, "ext": "mp4", "vcodec": "h264", "acodec": "aac", "http_headers": media_headers} for index, value in enumerate(urls, 1)]
         username = str(_first(author, "uniqueId", "nickname") or "")
         return {"id": video_id, "title": caption or f"TikTok Video {video_id}", "caption": caption, "description": caption, "thumbnail": (_urls(video.get("cover")) or _urls(video.get("originCover")) or [None])[0], "duration": video.get("duration"), "extractor_key": "TikTok", "uploader": str(author.get("nickname") or username), "uploader_id": username, "channel": str(author.get("nickname") or username), "channel_id": str(author.get("id") or ""), "webpage_url": canonical, "formats": formats, "view_count": stats.get("playCount"), "like_count": stats.get("diggCount"), "comment_count": stats.get("commentCount"), "share_count": stats.get("shareCount"), "_user": {"id": username, "username": username, "display_name": str(author.get("nickname") or username), "avatar_url": (_urls(author.get("avatarLarger")) or [None])[0], "profile_url": f"https://www.tiktok.com/@{username}" if username else None}, "_link_provider": self.name}
