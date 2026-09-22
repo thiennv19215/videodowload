@@ -481,6 +481,23 @@ class TikTokNativeProvider(BaseProvider):
         timeout_ms = max(8, int(os.getenv("TIKTOK_BROWSER_TIMEOUT_SECONDS", "25"))) * 1000
         candidates: list[str] = []
         profile_dir = tempfile.mkdtemp(prefix="tiktok-browser-", dir="/tmp")
+        runtime_home = os.path.join(profile_dir, "home")
+        runtime_config = os.path.join(profile_dir, "config")
+        runtime_cache = os.path.join(profile_dir, "cache")
+        os.makedirs(runtime_home, exist_ok=True)
+        os.makedirs(runtime_config, exist_ok=True)
+        os.makedirs(runtime_cache, exist_ok=True)
+        browser_env = os.environ.copy()
+        browser_env.update(
+            {
+                # The service image is read-only outside mounted state/cache
+                # paths. Chromium's crash reporter otherwise exits before the
+                # Playwright context is created when it tries to use /home.
+                "HOME": runtime_home,
+                "XDG_CONFIG_HOME": runtime_config,
+                "XDG_CACHE_HOME": runtime_cache,
+            }
+        )
         with _BROWSER_LOCK:
             try:
                 with sync_playwright() as playwright:
@@ -488,6 +505,7 @@ class TikTokNativeProvider(BaseProvider):
                         profile_dir,
                         headless=True,
                         executable_path=executable,
+                        env=browser_env,
                         args=[
                             "--no-sandbox",
                             "--disable-dev-shm-usage",
