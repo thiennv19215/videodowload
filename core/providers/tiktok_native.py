@@ -498,6 +498,18 @@ class TikTokNativeProvider(BaseProvider):
             + _urls(video.get("downloadAddr"))
             + [url for entry in (video.get("bitrateInfo") or []) if isinstance(entry, Mapping) for url in _urls(entry.get("PlayAddr") or entry.get("playAddr") or entry.get("UrlList") or entry.get("urlList"))]
         ))
+        # TikTok occasionally exposes a short-lived webapp preview here. It
+        # is not the downloadable post media and Telegram receives HTTP 403
+        # when it tries to fetch that host later. Force the player fallback,
+        # which returns the signed full MP4 endpoint for this exact item.
+        media_urls = [
+            url
+            for url in media_urls
+            if not (
+                (urlsplit(url).hostname or "").lower().startswith("v16-webapp")
+                and (urlsplit(url).hostname or "").lower().endswith(".tiktok.com")
+            )
+        ]
         if not media_urls and require_media:
             raise _TikTokMediaUnavailable("TikTok native API không có playAddr/downloadAddr")
         return item

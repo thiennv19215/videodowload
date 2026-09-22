@@ -20,6 +20,7 @@ from core.api_key_store import (
 from core.lightweight_api import (
     ExtractError,
     extract_video,
+    invalidate_video_extract,
     iter_stream_proxy,
     open_stream_proxy,
 )
@@ -454,6 +455,10 @@ class TelegramBotService:
 
         try:
             base_url = (os.getenv("PUBLIC_BASE_URL") or os.getenv("BACKEND_API_BASE_URL") or "https://download.meohd.io.vn").rstrip("/")
+            if "tiktok.com" in target_url.lower():
+                # Do not reuse a stream token created before the TikTok player
+                # URL fix; signed CDN URLs are short-lived and not portable.
+                invalidate_video_extract(target_url)
             metadata = extract_video(target_url, base_url=base_url, stream_path="/v1/stream")
             platform = str(metadata.get("platform") or "video").upper()
             title = html.escape(str(metadata.get("title") or "Video"))
