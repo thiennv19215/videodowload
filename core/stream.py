@@ -419,8 +419,14 @@ def open_stream_proxy(
         PublicNetworkRedirectHandler(),
     )
     response: Any = None
-    for attempt in range(2):
-        media_url = validate_fn(payload["url"], resolve_dns=True)
+    refreshed = False
+    mirror_attempts = 0
+    while True:
+        mirrors = [str(item).strip() for item in (payload.get("mirrors") or [payload["url"]]) if str(item).strip()]
+        if not mirrors:
+            mirrors = [str(payload["url"])]
+        mirror_url = mirrors[min(mirror_attempts, len(mirrors) - 1)]
+        media_url = validate_fn(mirror_url, resolve_dns=True)
         request = Request(
             media_url,
             headers=_allowed_upstream_headers(payload.get("headers") or {}, range_header),
@@ -439,12 +445,17 @@ def open_stream_proxy(
                 exc.code,
                 urlparse(media_url).hostname or "unknown",
                 payload.get("provider") or "unknown",
-                attempt,
+                mirror_attempts,
             )
-            if attempt == 0 and exc.code in {401, 403, 404, 410, 429}:
+            if mirror_attempts + 1 < len(mirrors) and exc.code in {401, 403, 404, 410, 429, 500, 502, 503, 504}:
+                mirror_attempts += 1
+                continue
+            if not refreshed and exc.code in {401, 403, 404, 410, 429}:
                 fresh_payload = _refresh_stream_payload(token, payload, media_url)
                 if fresh_payload is not None:
                     payload = fresh_payload
+                    refreshed = True
+                    mirror_attempts = 0
                     continue
             raise UpstreamStreamError(
                 f"Nguồn video từ chối tải (HTTP {exc.code})",
@@ -457,6 +468,9 @@ def open_stream_proxy(
                 payload.get("provider") or "unknown",
                 type(exc).__name__,
             )
+            if mirror_attempts + 1 < len(mirrors):
+                mirror_attempts += 1
+                continue
             raise UpstreamStreamError("Không thể kết nối nguồn video", status_code=502) from exc
 
     if response is None:  # Defensive guard; the loop either opens or raises.

@@ -493,6 +493,11 @@ def _clean_formats(info: dict, base_url: str, stream_path: str) -> list[dict]:
             "stream",
             {
                 "url": item["url"],
+                "mirrors": [
+                    str(mirror).strip()
+                    for mirror in (item.get("mirrors") or [item["url"]])
+                    if str(mirror).strip()
+                ][:8],
                 "audio_url": audio_url if merge_audio else "",
                 "source_url": str(
                     info.get("_source_url") or info.get("webpage_url") or ""

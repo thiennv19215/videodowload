@@ -9,7 +9,7 @@ Dịch vụ độc lập chuyên bóc metadata và stream proxy video từ **Tik
 ## 🌟 Tính Năng Nổi Bật
 
 1. **Kiến trúc provider theo Strategy Pattern:** `ProviderRegistry` điều phối `TikTokProvider`, `DouyinProvider`, `FacebookProvider`, `YouTubeProvider` và `GenericProvider`.
-2. **Fallback theo nền tảng:** TikTok thử SSSTik trước rồi fallback sang `GenericProvider`/yt-dlp; Facebook, YouTube và Douyin có provider riêng trước fallback tổng quát.
+2. **Fallback theo nền tảng:** TikTok dùng native TikTok Web API để lấy URL CDN trực tiếp, sau đó mới dùng `GenericProvider`/yt-dlp như đường tương thích cuối; Facebook, YouTube và Douyin có provider riêng trước fallback tổng quát.
 3. **Proxy/cookie tùy chọn:** dùng `YTDLP_PROXY`, `YTDLP_COOKIES_FILE` hoặc `YOUTUBE_COOKIES_FILE`. Service không tự xoay Elastic IP hay gọi webhook đổi proxy.
 4. **Quét kênh và batch:** hỗ trợ channel/profile/playlist và tối đa 50 URL trong một request batch.
 5. **Proxy trực tiếp + ghép Facebook:** format đã có tiếng được stream trực tiếp; format Facebook tách luồng được ghép bằng FFmpeg trong vùng tạm và xóa ngay sau khi gửi.
@@ -420,7 +420,7 @@ chưa thay kiến trúc lưu trạng thái.
 
 Provider mặc định được đăng ký theo thứ tự:
 
-1. `TikTokProvider` dùng SSSTik cho URL TikTok.
+1. `TikTokProvider` gọi TikTok Web API `/api/item/detail/`, parse `playAddr`/`downloadAddr` và giữ các mirror CDN để stream trực tiếp.
 2. `DouyinProvider`, `FacebookProvider` và `YouTubeProvider` xử lý nền tảng tương ứng.
 3. `GenericProvider` dùng yt-dlp và luôn đứng cuối làm fallback.
 

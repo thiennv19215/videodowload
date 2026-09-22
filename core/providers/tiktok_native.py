@@ -1,0 +1,325 @@
+"""Native TikTok Web metadata and media URL provider.
+
+This is intentionally limited to one post: resolve the share URL, call
+TikTok's own ``/api/item/detail/`` endpoint, parse ``playAddr``/
+``downloadAddr`` and return the CDN mirrors to the existing stream layer.
+No SSSTik/TikWM/yt-dlp call is made here.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import json
+import logging
+import os
+import random
+import re
+import time
+from collections.abc import Iterable, Mapping, Sequence
+from urllib.parse import quote
+
+from curl_cffi import requests
+
+from core.providers.base import BaseProvider, ProviderError
+from core.security import TIKTOK_HOSTS, url_matches_hosts, validate_public_http_url
+
+logger = logging.getLogger(__name__)
+
+_UA = os.getenv(
+    "TIKTOK_NATIVE_USER_AGENT",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+)
+_ENDPOINT = "https://www.tiktok.com/api/item/detail/"
+_STANDARD_B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+_CUSTOM_B64 = "u09tbS3UvgDEe6r-ZVMXzLpsAohTn7mdINQlW412GqBjfYiyk8JORCF5/xKHwacP"
+_TO_CUSTOM = str.maketrans(_STANDARD_B64, _CUSTOM_B64)
+_MASK32 = 0xFFFFFFFF
+_INIT = (1196819126, 600974999, 3863347763, 1451689750)
+_ENC_A = (103, 1, None, 2, 1)
+_ENC_B = (102, 0, 165, 1, 0)
+
+
+def _escape(value: str) -> str:
+    result: list[str] = []
+    for char in value:
+        if char == " ":
+            result.append("%20")
+        elif char in {'"', "<", ">", "`", "#"}:
+            result.append("%{:02X}".format(ord(char)))
+        elif " " < char <= "~":
+            result.append(char)
+        else:
+            result.extend("%{:02X}".format(byte) for byte in char.encode())
+    return "".join(result)
+
+
+def _query(pairs: Iterable[tuple[str, str]]) -> str:
+    return "&".join(f"{_escape(str(k))}={_escape(str(v))}" for k, v in pairs)
+
+
+def _hash_state(text: str) -> int:
+    value = 2166136260
+    for byte in text.encode():
+        step = ((value ^ byte) * 16777619) & _MASK32
+        value = (step + (step * 32 & _MASK32)) & _MASK32
+    return value
+
+
+def _field(text: str, config: tuple[int, int, int | None, int, int]) -> bytes:
+    xor_base, add_base, pre_xor, rotate, post_add = config
+    size = max(len(text) + 2, 6)
+    result = bytearray(size)
+    for index, char in enumerate(text):
+        value = (ord(char) ^ (xor_base + index)) & _MASK32
+        value = (value + add_base + (170 & index)) % 256
+        if pre_xor is not None:
+            value ^= pre_xor
+        value = ((value << rotate) | (value >> (8 - rotate))) & 0xFF
+        result[index] = ((value ^ 187) + post_add) % 256
+    for index in range(len(text), size - 2):
+        result[index] = (221 + index) & 0xFF
+    result[-2:] = bytes((0, len(text)))
+    return bytes(result)
+
+
+def _pack(fields: Mapping[int, bytes], lead_count: bool = False) -> bytes:
+    body = b"".join(bytes((key, 0, len(value))) + value for key, value in sorted(fields.items()))
+    return bytes((len(fields),)) + body if lead_count else body
+
+
+def _round(state: list[int], a: int, b: int, c: int, d: int) -> None:
+    state[a] = (state[a] + state[b]) & _MASK32
+    state[d] = ((state[d] ^ state[a]) << 16 | (state[d] ^ state[a]) >> 16) & _MASK32
+    state[c] = (state[c] + state[d]) & _MASK32
+    state[b] = ((state[b] ^ state[c]) << 12 | (state[b] ^ state[c]) >> 20) & _MASK32
+    state[a] = (state[a] + state[b]) & _MASK32
+    state[d] = ((state[d] ^ state[a]) << 8 | (state[d] ^ state[a]) >> 24) & _MASK32
+    state[c] = (state[c] + state[d]) & _MASK32
+    state[b] = ((state[b] ^ state[c]) << 7 | (state[b] ^ state[c]) >> 25) & _MASK32
+
+
+def _keystream(state: Sequence[int], rounds: int) -> list[int]:
+    work = list(state)
+    done = 0
+    while done < rounds:
+        for args in ((0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15)):
+            _round(work, *args)
+        done += 1
+        if done >= rounds:
+            break
+        for args in ((0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 12, 13), (3, 4, 13, 14)):
+            _round(work, *args)
+        done += 1
+    return [(work[index] + state[index]) & _MASK32 for index in range(16)]
+
+
+def _crypt(key: Sequence[int], rounds: int, payload: bytes) -> bytes:
+    state = [*_INIT, *(word & _MASK32 for word in key)]
+    words = [
+        int.from_bytes(payload[offset : offset + 4].ljust(4, b"\0"), "little")
+        for offset in range(0, len(payload), 4)
+    ]
+    offset = 0
+    while offset + 16 < len(words):
+        block = _keystream(state, rounds)
+        state[12] = (state[12] + 1) & _MASK32
+        for index in range(16):
+            words[offset + index] ^= block[index]
+        offset += 16
+    block = _keystream(state, rounds)
+    for index in range(len(words) - offset):
+        words[offset + index] ^= block[index]
+    return b"".join(word.to_bytes(4, "little") for word in words)[: len(payload)]
+
+
+def _seal(payload: bytes, key: Sequence[int]) -> str:
+    rounds = (sum(word & 0xF for word in key) & 0xF) + 5
+    ciphertext = _crypt(key, rounds, payload)
+    raw_key = b"".join(int(word).to_bytes(4, "little") for word in key)
+    position = (sum(raw_key) + sum(ciphertext)) % (len(ciphertext) + 1)
+    raw = bytes((0x4B,)) + ciphertext[:position] + raw_key + ciphertext[position:]
+    return base64.b64encode(raw).decode().translate(_TO_CUSTOM)
+
+
+def _sign(pairs: list[tuple[str, str]], user_agent: str) -> str:
+    now = int(time.time())
+    nonce = int(time.time() * 1_000_000) & _MASK32
+    nonce2 = (~nonce) & _MASK32
+    query = _query(pairs)
+    rng = random.Random()
+
+    dyno_fields = {
+        0x21: _field("1", _ENC_B), 0x22: _field("1", _ENC_B), 0x23: _field("0", _ENC_A),
+        0x24: _field(str(((now >> 16) ^ (nonce >> 16) ^ now ^ nonce) & 0xFFFF | (65 << 16)), _ENC_A),
+        0x25: _field("1", _ENC_A), 0x26: _field("65", _ENC_A), 0x27: _field(str(now), _ENC_A),
+        0x28: _field("0", _ENC_A), 0x29: _field("0", _ENC_A), 0x2A: _field("5.3.2", _ENC_A),
+        0x2B: _hash_state("").to_bytes(4, "big"), 0x2C: _field("-1", _ENC_A),
+        0x2D: _field("0", _ENC_A), 0x2E: _hash_state(query).to_bytes(4, "big"),
+        0x2F: _field("1", _ENC_A), 0x30: _hash_state(user_agent).to_bytes(4, "big"),
+        0x31: _field("2.0.0.561", _ENC_A), 0x32: _field("0", _ENC_A), 0x33: _field("0", _ENC_A),
+        0x34: _field(str(nonce), _ENC_A), 0x35: _field("www.tiktok.com/", _ENC_A),
+        0x36: _field("8", _ENC_A), 0x37: _field("0", _ENC_A), 0x38: (0xC46CE353).to_bytes(4, "big"),
+    }
+    dyno_fields[0x20] = _field("0", _ENC_A)
+    checksum = 0
+    for value in dyno_fields.values():
+        checksum ^= value[1]
+    dyno_fields[0x20] = _field(str(checksum), _ENC_B)
+    dyno = _seal(_pack(dyno_fields), [rng.getrandbits(32) for _ in range(12)])
+    sealed_query = f"{query}&X-Dynosaur={dyno}&msToken="
+    qmd5 = hashlib.md5(sealed_query.encode()).hexdigest().encode()
+    amd5 = hashlib.md5(user_agent.encode()).hexdigest().encode()
+    bmd5 = hashlib.md5(b"").hexdigest().encode()
+    mixed = ((now >> 16) ^ (nonce >> 16) ^ now ^ nonce) & 0xFFFF | (65 << 16)
+    covered: list[int | str] = [0, 65, 8, qmd5.decode(), hashlib.md5(b"").hexdigest(), amd5.decode(), now, 0, nonce, "5.3.2", "2.0.0.561", 1, 1, 1, mixed, nonce2]
+    first = 0xFFFFFFFF
+    for value in covered:
+        first ^= (int.from_bytes(str(value).encode()[:4], "big") if isinstance(value, str) else value) & _MASK32
+    second = 0xFFFFFFFF ^ first
+    # The second fold is mode 1: strings contribute zero, while the first
+    # checksum itself is included as the final integer field.
+    second = 0xFFFFFFFF
+    for value in [*covered, first]:
+        second ^= (0 if isinstance(value, str) else value) & _MASK32
+    gnarly_fields = {
+        0: second.to_bytes(4, "big"), 1: (65).to_bytes(2, "big"), 2: (8).to_bytes(2, "big"),
+        3: qmd5, 4: bmd5, 5: amd5, 6: now.to_bytes(4, "big"), 8: nonce.to_bytes(4, "big"),
+        9: b"5.3.2", 10: b"2.0.0.561", 11: (1).to_bytes(2, "big"), 12: (1).to_bytes(2, "big"),
+        13: (1).to_bytes(2, "big"), 14: mixed.to_bytes(4, "big"), 15: nonce2.to_bytes(4, "big"),
+        16: first.to_bytes(4, "big"),
+    }
+    gnarly = _seal(_pack(gnarly_fields, lead_count=True), [rng.getrandbits(32) for _ in range(12)])
+    return f"{sealed_query}&X-Bogus=1&X-Gnarly={gnarly}"
+
+
+def _first(mapping: Mapping, *keys: str) -> object:
+    for key in keys:
+        value = mapping.get(key)
+        if value not in (None, "", []):
+            return value
+    return None
+
+
+def _urls(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value.startswith(("http://", "https://")) else []
+    if isinstance(value, Mapping):
+        result: list[str] = []
+        for key in ("urlList", "url_list", "urls"):
+            result.extend(_urls(value.get(key)))
+        return result
+    if isinstance(value, list):
+        return [item for entry in value for item in _urls(entry)]
+    return []
+
+
+def _find_item(payload: object) -> Mapping | None:
+    if isinstance(payload, Mapping):
+        for key in ("itemStruct", "itemInfo"):
+            value = payload.get(key)
+            if isinstance(value, Mapping):
+                item = value.get("itemStruct") if key == "itemInfo" else value
+                if isinstance(item, Mapping):
+                    return item
+        for value in payload.values():
+            found = _find_item(value)
+            if found:
+                return found
+    elif isinstance(payload, list):
+        for value in payload:
+            found = _find_item(value)
+            if found:
+                return found
+    return None
+
+
+class TikTokNativeProvider(BaseProvider):
+    name = "tiktok-native"
+    platform = "tiktok"
+    parallel_group = "tiktok-direct"
+
+    def can_handle(self, url: str) -> bool:
+        enabled = os.getenv("ENABLE_TIKTOK_PROVIDER", "true").lower() in {"1", "true", "yes"}
+        return enabled and url_matches_hosts(url, TIKTOK_HOSTS)
+
+    def _canonical(self, url: str) -> str:
+        try:
+            response = requests.get(url, headers={"User-Agent": _UA}, impersonate="chrome131", timeout=8)
+            resolved = response.url
+            match = re.search(r"https?://(?:www\.)?tiktok\.com/@[^/]+/video/\d{15,25}", resolved)
+            if match:
+                return match.group(0)
+            # TikTok sometimes redirects non-browser clients to /@/video/0.
+            # oEmbed still exposes the real author and post id for that share URL.
+            oembed = requests.get(
+                "https://www.tiktok.com/oembed",
+                params={"url": url},
+                headers={"User-Agent": _UA, "Accept": "application/json"},
+                impersonate="chrome131",
+                timeout=8,
+            )
+            data = oembed.json()
+            author = str(data.get("author_unique_id") or "").strip()
+            post_id = str(data.get("embed_product_id") or "").strip()
+            if author and post_id.isdigit():
+                return f"https://www.tiktok.com/@{author}/video/{post_id}"
+            for candidate in re.findall(
+                r"https://www\.tiktok\.com/@[A-Za-z0-9_.-]+/video/\d{15,25}",
+                html.unescape(str(data.get("html") or "")),
+            ):
+                return candidate
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("TikTok short-link resolve failed: %s", exc)
+        return url
+
+    def extract(self, url: str) -> dict:
+        canonical = self._canonical(url)
+        video_match = re.search(r"/video/(\d{15,25})", canonical)
+        if not video_match:
+            raise ProviderError("Không xác định được TikTok video_id từ link")
+        video_id = video_match.group(1)
+        pairs = [
+            ("aid", "1988"), ("app_language", "en"), ("app_name", "tiktok_web"),
+            ("browser_language", "en-US"), ("browser_name", "Mozilla"), ("browser_online", "true"),
+            ("browser_platform", "Win32"), ("browser_version", "5.0 (Windows)"), ("channel", "tiktok_web"),
+            ("cookie_enabled", "true"), ("device_id", str(random.randint(10**18, 10**19 - 1))),
+            ("device_platform", "web_pc"), ("focus_state", "true"), ("from_page", "user"),
+            ("history_len", "4"), ("is_fullscreen", "false"), ("is_page_visible", "true"),
+            ("language", "en"), ("os", "windows"), ("priority_region", "US"), ("referer", ""),
+            ("region", "US"), ("root_referer", "https://www.tiktok.com/"), ("screen_height", "1080"),
+            ("screen_width", "1920"), ("tz_name", "America/Los_Angeles"), ("webcast_language", "en"),
+            ("itemId", video_id),
+        ]
+        signed = _sign(pairs, _UA)
+        response = requests.get(
+            f"{_ENDPOINT}?{signed}",
+            headers={"User-Agent": _UA, "Referer": "https://www.tiktok.com/", "Origin": "https://www.tiktok.com", "Accept": "application/json"},
+            impersonate="chrome131",
+            timeout=max(8, int(os.getenv("TIKTOK_NATIVE_TIMEOUT_SECONDS", "20"))),
+        )
+        if response.status_code >= 400 or not response.content:
+            raise ProviderError(f"TikTok native API trả HTTP {response.status_code} hoặc body rỗng")
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ProviderError("TikTok native API trả JSON không hợp lệ") from exc
+        item = _find_item(payload)
+        if not item:
+            raise ProviderError("TikTok native API không trả itemStruct; có thể bị risk-control")
+        video = item.get("video") if isinstance(item.get("video"), Mapping) else {}
+        urls = list(dict.fromkeys(
+            _urls(_first(video, "playAddr", "downloadAddr"))
+            + _urls(video.get("downloadAddr"))
+            + [url for entry in (video.get("bitrateInfo") or []) if isinstance(entry, Mapping) for url in _urls(entry.get("PlayAddr") or entry.get("playAddr") or entry.get("UrlList") or entry.get("urlList"))]
+        ))
+        if not urls:
+            raise ProviderError("TikTok native API không có playAddr/downloadAddr")
+        author = item.get("author") if isinstance(item.get("author"), Mapping) else {}
+        stats = item.get("stats") if isinstance(item.get("stats"), Mapping) else {}
+        caption = str(item.get("desc") or "").strip()
+        formats = [{"format_id": f"tiktok-native-{index}", "format_note": "TikTok CDN", "url": value, "mirrors": urls, "ext": "mp4", "vcodec": "h264", "acodec": "aac", "http_headers": {"User-Agent": _UA, "Referer": "https://www.tiktok.com/"}} for index, value in enumerate(urls, 1)]
+        username = str(_first(author, "uniqueId", "nickname") or "")
+        return {"id": video_id, "title": caption or f"TikTok Video {video_id}", "caption": caption, "description": caption, "thumbnail": (_urls(video.get("cover")) or _urls(video.get("originCover")) or [None])[0], "duration": video.get("duration"), "extractor_key": "TikTok", "uploader": str(author.get("nickname") or username), "uploader_id": username, "channel": str(author.get("nickname") or username), "channel_id": str(author.get("id") or ""), "webpage_url": canonical, "formats": formats, "view_count": stats.get("playCount"), "like_count": stats.get("diggCount"), "comment_count": stats.get("commentCount"), "share_count": stats.get("shareCount"), "_user": {"id": username, "username": username, "display_name": str(author.get("nickname") or username), "avatar_url": (_urls(author.get("avatarLarger")) or [None])[0], "profile_url": f"https://www.tiktok.com/@{username}" if username else None}, "_link_provider": self.name}
