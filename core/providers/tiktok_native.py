@@ -506,6 +506,14 @@ class TikTokNativeProvider(BaseProvider):
                         headless=True,
                         executable_path=executable,
                         env=browser_env,
+                        user_agent=identity.user_agent,
+                        locale="en-US",
+                        timezone_id="America/Los_Angeles",
+                        viewport={"width": 1920, "height": 1080},
+                        extra_http_headers={
+                            "Accept-Language": "en-US,en;q=0.9",
+                            "Referer": "https://www.tiktok.com/",
+                        },
                         args=[
                             "--no-sandbox",
                             "--disable-dev-shm-usage",
@@ -515,16 +523,6 @@ class TikTokNativeProvider(BaseProvider):
                             "--no-first-run",
                             "--no-default-browser-check",
                         ],
-                    )
-                    context = browser.new_context(
-                        user_agent=identity.user_agent,
-                        locale="en-US",
-                        timezone_id="America/Los_Angeles",
-                        viewport={"width": 1920, "height": 1080},
-                        extra_http_headers={
-                            "Accept-Language": "en-US,en;q=0.9",
-                            "Referer": "https://www.tiktok.com/",
-                        },
                     )
                     browser_cookies = [
                         {
