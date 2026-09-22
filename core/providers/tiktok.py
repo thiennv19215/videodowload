@@ -5,7 +5,9 @@ import json
 import logging
 import os
 import re
+import threading
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urljoin, urlparse
 from urllib.request import Request, build_opener
 
@@ -30,6 +32,8 @@ class TikTokProvider(BaseProvider):
     name = "tiktok"
     platform = "tiktok"
     parallel_group = "tiktok-direct"
+    _ssstik_unavailable_until = 0.0
+    _ssstik_lock = threading.Lock()
 
     def can_handle(self, url: str) -> bool:
         enabled = os.getenv("ENABLE_TIKTOK_PROVIDER", os.getenv("ENABLE_SSSTIK_PROVIDER", "true")).lower() in {"true", "1", "yes"}
@@ -39,6 +43,17 @@ class TikTokProvider(BaseProvider):
     def _plain_text(value: str) -> str:
         without_tags = re.sub(r"<[^>]+>", " ", value or "")
         return re.sub(r"\s+", " ", html.unescape(without_tags)).strip()
+
+    @classmethod
+    def _ssstik_available(cls) -> bool:
+        with cls._ssstik_lock:
+            return time.time() >= cls._ssstik_unavailable_until
+
+    @classmethod
+    def _mark_ssstik_unavailable(cls) -> None:
+        cooldown = max(0.0, float(os.getenv("TIKTOK_SSSTIK_COOLDOWN_SECONDS", "300")))
+        with cls._ssstik_lock:
+            cls._ssstik_unavailable_until = time.time() + cooldown
 
     @staticmethod
     def _resolve_short_url(url: str) -> str:
@@ -111,6 +126,9 @@ class TikTokProvider(BaseProvider):
 
     def extract(self, url: str) -> dict:
         canonical_url = self._resolve_short_url(url)
+        if not self._ssstik_available():
+            raise ProviderError("SSSTik đang tạm ngắt do upstream trả 403; chuyển sang fallback")
+
         endpoint = os.getenv("TIKTOK_SSSTIK_API_URL", "https://ssstik.io/abc?url=dl").strip()
         endpoint = validate_public_http_url(endpoint, resolve_dns=True)
         request = Request(
@@ -160,6 +178,12 @@ class TikTokProvider(BaseProvider):
                 if unique_links:
                     break
                 last_error = ProviderError("TikTok upstream tạm thời chưa trả link tải")
+            except HTTPError as exc:
+                last_error = exc
+                if exc.code == 403:
+                    self._mark_ssstik_unavailable()
+                    logger.warning("SSSTik trả 403; mở circuit breaker trong thời gian cooldown")
+                    break
             except Exception as exc:  # noqa: BLE001 - transient upstream failures are retried.
                 last_error = exc
 

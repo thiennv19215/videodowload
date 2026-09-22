@@ -1,4 +1,5 @@
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 
 from core.link_providers import SssTikLinkProvider
@@ -8,6 +9,32 @@ from core.service import classify_extract_error
 
 
 class TransientTikTokTests(unittest.TestCase):
+    def setUp(self):
+        SssTikLinkProvider._ssstik_unavailable_until = 0.0
+
+    def test_provider_stops_retrying_after_ssstik_403(self):
+        opener = Mock()
+        opener.open.side_effect = HTTPError(
+            "https://ssstik.io/abc?url=dl", 403, "Forbidden", {}, None
+        )
+
+        with (
+            patch(
+                "core.providers.tiktok.validate_public_http_url",
+                side_effect=lambda value, **_: value,
+            ),
+            patch("core.providers.tiktok.build_opener", return_value=opener),
+            patch("core.providers.tiktok.time.sleep") as sleep,
+            patch.object(SssTikLinkProvider, "_ssstik_unavailable_until", 0.0),
+        ):
+            with self.assertRaisesRegex(ProviderError, "TikTok upstream"):
+                SssTikLinkProvider().extract(
+                    "https://www.tiktok.com/@creator/video/7597879142901697799"
+                )
+
+        sleep.assert_not_called()
+        self.assertEqual(opener.open.call_count, 1)
+
     def test_provider_retries_empty_upstream_response(self):
         empty = Mock()
         empty.read.return_value = b"<html>not ready</html>"

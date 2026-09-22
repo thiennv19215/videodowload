@@ -1,6 +1,7 @@
 import logging
 import os
 from typing import Any
+from urllib.parse import urlparse
 
 import yt_dlp  # type: ignore[import-untyped]
 
@@ -20,14 +21,20 @@ class GenericProvider(BaseProvider):
         return True
 
     def extract(self, url: str) -> dict:
+        is_tiktok = (urlparse(url).hostname or "").lower().endswith("tiktok.com")
+        retries = max(0, int(os.getenv("YTDLP_RETRIES", "3")))
         options: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
             "skip_download": True,
             "socket_timeout": max(5, int(os.getenv("EXTRACT_SOCKET_TIMEOUT_SECONDS", "15"))),
-            "retries": max(0, int(os.getenv("YTDLP_RETRIES", "3"))),
+            "retries": min(retries, max(0, int(os.getenv("YTDLP_TIKTOK_RETRIES", "1")))) if is_tiktok else retries,
             "noplaylist": True,
         }
+        if is_tiktok:
+            app_info = os.getenv("TIKTOK_APP_INFO", "").strip()
+            if app_info:
+                options["extractor_args"] = {"tiktok": {"app_info": app_info}}
         apply_ytdlp_access_options(options, url)
         try:
             with yt_dlp.YoutubeDL(options) as ydl:
