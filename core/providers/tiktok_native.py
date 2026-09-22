@@ -17,6 +17,7 @@ import os
 import random
 import re
 import shutil
+import tempfile
 import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
@@ -479,10 +480,12 @@ class TikTokNativeProvider(BaseProvider):
 
         timeout_ms = max(8, int(os.getenv("TIKTOK_BROWSER_TIMEOUT_SECONDS", "25"))) * 1000
         candidates: list[str] = []
+        profile_dir = tempfile.mkdtemp(prefix="tiktok-browser-", dir="/tmp")
         with _BROWSER_LOCK:
             try:
                 with sync_playwright() as playwright:
-                    browser = playwright.chromium.launch(
+                    context = playwright.chromium.launch_persistent_context(
+                        profile_dir,
                         headless=True,
                         executable_path=executable,
                         args=[
@@ -490,7 +493,7 @@ class TikTokNativeProvider(BaseProvider):
                             "--disable-dev-shm-usage",
                             "--disable-blink-features=AutomationControlled",
                             "--disable-background-networking",
-                            "--user-data-dir=/tmp/tiktok-browser-profile",
+                            "--disable-crash-reporter",
                             "--no-first-run",
                             "--no-default-browser-check",
                         ],
@@ -561,7 +564,6 @@ class TikTokNativeProvider(BaseProvider):
                         if name and value:
                             identity.cookies[name] = value
                     context.close()
-                    browser.close()
             except Exception as exc:  # noqa: BLE001 - fallback must not break native extraction.
                 logger.warning(
                     "TikTok browser fallback failed: %s: %s",
@@ -569,6 +571,8 @@ class TikTokNativeProvider(BaseProvider):
                     str(exc)[:300],
                 )
                 return []
+            finally:
+                shutil.rmtree(profile_dir, ignore_errors=True)
 
         return list(dict.fromkeys(value for value in candidates if _browser_candidate(value)))[:8]
 
