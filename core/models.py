@@ -201,7 +201,7 @@ class ExtractResponse(BaseModel):
     duration: int | None = None
     published_at: str | None = None
     source: str
-    platform: Literal["tiktok", "facebook", "youtube", "douyin", "generic"]
+    platform: Literal["tiktok", "facebook", "youtube", "douyin", "rednote", "generic"]
     provider: str
     author: str = ""
     views: int | None = None

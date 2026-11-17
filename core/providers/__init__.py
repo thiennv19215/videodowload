@@ -7,6 +7,7 @@ from core.providers.base import (
 from core.providers.douyin import DouyinLinkProvider, DouyinProvider
 from core.providers.facebook import FacebookLinkProvider, FacebookProvider
 from core.providers.generic import GenericProvider, YtDlpLinkProvider
+from core.providers.rednote import RedNoteProvider
 from core.providers.registry import (
     LinkProviderRegistry,
     ProviderRegistry,
@@ -25,6 +26,7 @@ __all__ = [  # noqa: RUF022 - canonical names and compatibility aliases stay gro
     "DouyinProvider",
     "FacebookProvider",
     "YouTubeProvider",
+    "RedNoteProvider",
     "GenericProvider",
     "default_providers",
     # Aliases tương thích cũ

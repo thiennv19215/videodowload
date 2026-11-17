@@ -2,13 +2,13 @@
 
 📘 Tài liệu REST API dành cho đối tác: [docs/API_INTEGRATION.md](docs/API_INTEGRATION.md)
 
-Dịch vụ độc lập chuyên bóc metadata và stream proxy video từ **TikTok, Douyin, Facebook Reels/Watch, YouTube Shorts và các website do yt-dlp hỗ trợ**. REST API dùng chung cho Bot Telegram, Web App, Worker và các backend tích hợp; URL media gốc được giữ trong token RAM ngắn hạn và không trả trực tiếp cho client.
+Dịch vụ độc lập chuyên bóc metadata và stream proxy video từ **TikTok, Douyin, Facebook Reels/Watch, YouTube Shorts, RedNote/Xiaohongshu và các website do yt-dlp hỗ trợ**. REST API dùng chung cho Bot Telegram, Web App, Worker và các backend tích hợp; URL media gốc được giữ trong token RAM ngắn hạn và không trả trực tiếp cho client.
 
 ---
 
 ## 🌟 Tính Năng Nổi Bật
 
-1. **Kiến trúc provider theo Strategy Pattern:** `ProviderRegistry` điều phối `TikTokProvider`, `DouyinProvider`, `FacebookProvider`, `YouTubeProvider` và `GenericProvider`.
+1. **Kiến trúc provider theo Strategy Pattern:** `ProviderRegistry` điều phối `TikTokProvider`, `DouyinProvider`, `FacebookProvider`, `YouTubeProvider`, `RedNoteProvider` và `GenericProvider`.
 2. **Fallback theo nền tảng:** TikTok dùng native TikTok Web API để lấy URL CDN trực tiếp, sau đó mới dùng `GenericProvider`/yt-dlp như đường tương thích cuối; Facebook, YouTube và Douyin có provider riêng trước fallback tổng quát.
 3. **Proxy/cookie tùy chọn:** dùng `YTDLP_PROXY`, `YTDLP_COOKIES_FILE` hoặc `YOUTUBE_COOKIES_FILE`. Service không tự xoay Elastic IP hay gọi webhook đổi proxy.
 4. **Quét kênh và batch:** hỗ trợ channel/profile/playlist và tối đa 50 URL trong một request batch.
@@ -27,7 +27,7 @@ Dự án dùng Strategy Pattern cho provider và không lưu file video xuống 
    - `stream.py` lưu URL media gốc trong token RAM TTL ngắn hạn và stream từng chunk từ CDN về client.
    - `core/lightweight_api.py` chỉ là facade tương thích export các hàm của hai module trên.
 3. **Provider Registry (`core/providers/registry.py`)**:
-   - Provider chuyên biệt xử lý TikTok, Douyin, Facebook và YouTube.
+   - Provider chuyên biệt xử lý TikTok, Douyin, Facebook, YouTube và RedNote/Xiaohongshu.
    - `GenericProvider` dùng yt-dlp là fallback cho mọi URL còn lại.
 
 ### 2. Cấu Trúc File & Module (Modular Monolith Chuẩn):
@@ -50,6 +50,7 @@ Dự án dùng Strategy Pattern cho provider và không lưu file video xuống 
 │       ├── douyin.py           # 🇨🇳 Douyin: Tải video HD không watermark + Quét tác giả Douyin
 │       ├── facebook.py         # 📘 Facebook: Tải Reels/Watch + Quét page FB
 │       ├── youtube.py          # 🔴 YouTube: Tải video/Shorts + Quét channel YT
+│       ├── rednote.py          # 📕 RedNote/Xiaohongshu: xử lý link bài và xhslink
 │       ├── generic.py          # 🌐 Fallback yt-dlp cho các trang web khác
 │       ├── registry.py         # 🎛️ ProviderRegistry điều phối
 │       └── base.py             # 📄 BaseProvider & ProviderError
@@ -421,7 +422,7 @@ chưa thay kiến trúc lưu trạng thái.
 Provider mặc định được đăng ký theo thứ tự:
 
 1. `TikTokProvider` gọi TikTok Web API `/api/item/detail/`, parse `playAddr`/`downloadAddr` và giữ các mirror CDN để stream trực tiếp. Provider có identity pool nhẹ trong RAM; mỗi identity giữ riêng UA/device/cookie/proxy và được cooldown khi TikTok risk-control hoặc trả media rỗng.
-2. `DouyinProvider`, `FacebookProvider` và `YouTubeProvider` xử lý nền tảng tương ứng.
+2. `DouyinProvider`, `FacebookProvider`, `YouTubeProvider` và `RedNoteProvider` xử lý nền tảng tương ứng.
 3. `GenericProvider` dùng yt-dlp và luôn đứng cuối làm fallback.
 
 Có thể thêm provider mới bằng cách kế thừa `BaseProvider` rồi đăng ký vào

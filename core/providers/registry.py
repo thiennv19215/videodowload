@@ -7,6 +7,7 @@ from core.providers.base import BaseProvider, ProviderError
 from core.providers.douyin import DouyinProvider
 from core.providers.facebook import FacebookProvider
 from core.providers.generic import GenericProvider
+from core.providers.rednote import RedNoteProvider
 from core.providers.tiktok import TikTokProvider
 from core.providers.youtube import YouTubeProvider
 
@@ -28,6 +29,7 @@ class ProviderRegistry:
                 DouyinProvider(),
                 FacebookProvider(),
                 YouTubeProvider(),
+                RedNoteProvider(),
                 GenericProvider(),
             ]
         )

@@ -25,7 +25,12 @@ FACEBOOK_HOSTS = (
     "fb.me",
     "fb.com",
 )
-VIDEO_HOSTS = TIKTOK_HOSTS + DOUYIN_HOSTS + FACEBOOK_HOSTS + YOUTUBE_HOSTS
+REDNOTE_HOSTS = (
+    "rednote.com",
+    "xiaohongshu.com",
+    "xhslink.com",
+)
+VIDEO_HOSTS = TIKTOK_HOSTS + DOUYIN_HOSTS + FACEBOOK_HOSTS + YOUTUBE_HOSTS + REDNOTE_HOSTS
 BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain"}
 
 
@@ -133,6 +138,7 @@ def detect_video_platform(value: str) -> str:
         ("douyin", DOUYIN_HOSTS),
         ("facebook", FACEBOOK_HOSTS),
         ("youtube", YOUTUBE_HOSTS),
+        ("rednote", REDNOTE_HOSTS),
     ):
         if url_matches_hosts(value, hosts):
             return platform
